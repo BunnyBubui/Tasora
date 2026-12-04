@@ -4,17 +4,25 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"tasora.db",null,1) {
+class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"tasora.db",null,2) {
     override fun onCreate(db:SQLiteDatabase) {
-        db.execSQL("CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER NOT NULL DEFAULT 0,title TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '',done INTEGER NOT NULL DEFAULT 0,collapsed INTEGER NOT NULL DEFAULT 0,reminder INTEGER NOT NULL DEFAULT 0,position INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER NOT NULL DEFAULT 0,title TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '',done INTEGER NOT NULL DEFAULT 0,collapsed INTEGER NOT NULL DEFAULT 0,reminder INTEGER NOT NULL DEFAULT 0,position INTEGER NOT NULL DEFAULT 0,priority INTEGER NOT NULL DEFAULT 2,category TEXT NOT NULL DEFAULT 'อื่นๆ',focus_lock INTEGER NOT NULL DEFAULT 0,repeat_days INTEGER NOT NULL DEFAULT 0,advance_minutes INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE INDEX task_parent_position ON tasks(parent,position)")
     }
-    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) = Unit
-    fun all():List<Task> = readableDatabase.rawQuery("SELECT id,parent,title,detail,done,collapsed,reminder,position FROM tasks ORDER BY parent,position,id",null).use { c ->
-        buildList { while(c.moveToNext()) add(Task(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3),c.getInt(4)!=0,c.getInt(5)!=0,c.getLong(6),c.getInt(7))) }
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
+        if(oldVersion<2) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 2")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN category TEXT NOT NULL DEFAULT 'อื่นๆ'")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN focus_lock INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN repeat_days INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN advance_minutes INTEGER NOT NULL DEFAULT 0")
+        }
     }
-    fun save(id:Long?, parent:Long,title:String,detail:String,reminder:Long):Long {
-        val v=ContentValues().apply { put("title",title);put("detail",detail);put("reminder",reminder) }
+    fun all():List<Task> = readableDatabase.rawQuery("SELECT id,parent,title,detail,done,collapsed,reminder,position,priority,category,focus_lock,repeat_days,advance_minutes FROM tasks ORDER BY parent,position,id",null).use { c ->
+        buildList { while(c.moveToNext()) add(Task(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3),c.getInt(4)!=0,c.getInt(5)!=0,c.getLong(6),c.getInt(7),c.getInt(8),c.getString(9),c.getInt(10)!=0,c.getInt(11),c.getInt(12))) }
+    }
+    fun save(id:Long?, parent:Long,title:String,detail:String,reminder:Long,priority:Int=2,category:String="อื่นๆ",focusLock:Boolean=false,repeat:Int=0,advance:Int=0):Long {
+        val v=ContentValues().apply { put("title",title);put("detail",detail);put("reminder",reminder);put("priority",priority);put("category",category);put("focus_lock",if(focusLock)1 else 0);put("repeat_days",repeat);put("advance_minutes",advance) }
         if(id!=null){ writableDatabase.update("tasks",v,"id=?",arrayOf(id.toString()));return id }
         v.put("parent",parent); v.put("position",nextPosition(parent))
         return writableDatabase.insertOrThrow("tasks",null,v)
@@ -35,5 +43,49 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
         if(a.parent!=b.parent)return
         val db=writableDatabase;db.beginTransaction()
         try{db.update("tasks",ContentValues().apply{put("position",b.position)},"id=?",arrayOf(a.id.toString()));db.update("tasks",ContentValues().apply{put("position",a.position)},"id=?",arrayOf(b.id.toString()));db.setTransactionSuccessful()}finally{db.endTransaction()}
+    }
+
+    fun complete(id:Long, done:Boolean) {
+        val t=all().firstOrNull{it.id==id}?:return
+        if(done && t.repeat>0 && t.reminder>0) {
+            val cal=java.util.Calendar.getInstance().apply{timeInMillis=t.reminder}
+            val now=System.currentTimeMillis()
+            do { cal.add(java.util.Calendar.DAY_OF_YEAR,t.repeat) } while(cal.timeInMillis<=now)
+            writableDatabase.update("tasks",ContentValues().apply{put("done",0);put("reminder",cal.timeInMillis)},"id=?",arrayOf(id.toString()))
+        } else flag(id,"done",done)
+    }
+    fun restoreCompletion(t:Task) {
+        writableDatabase.update("tasks",ContentValues().apply{put("done",if(t.done)1 else 0);put("reminder",t.reminder)},"id=?",arrayOf(t.id.toString()))
+    }
+    fun reorder(parent:Long,ids:List<Long>) {
+        val db=writableDatabase;db.beginTransaction()
+        try{val existing=all().filter{it.parent==parent}.map{it.id}.toSet();require(ids.size==existing.size && ids.toSet()==existing)
+            ids.forEachIndexed{i,id->db.update("tasks",ContentValues().apply{put("position",i)},"id=?",arrayOf(id.toString()))};db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+    fun importTasks(raw:String, keepExternalParent:Boolean=false):List<Long> {
+        val doc=org.json.JSONObject(raw);require(doc.getInt("schema")==1)
+        val a=doc.getJSONArray("tasks");require(a.length()<=5000)
+        val input=(0 until a.length()).map{a.getJSONObject(it)}
+        require(input.all{it.getLong("id")>0 && it.getString("title").isNotBlank()})
+        require(input.map{it.getLong("id")}.toSet().size==input.size)
+        val db=writableDatabase;val ids=mutableMapOf<Long,Long>();val original=input.map{it.getLong("id")}.toSet()
+        val existing=all().map{it.id}.toSet()
+        val pending=input.sortedBy{it.optInt("position")}.toMutableList()
+        db.beginTransaction()
+        try {
+            while(pending.isNotEmpty()){
+                val before=pending.size;val iter=pending.iterator()
+                while(iter.hasNext()){
+                    val o=iter.next();val old=o.optLong("parent");if(old in original && old !in ids)continue
+                    val parent=ids[old]?:if(keepExternalParent && old in existing)old else 0L
+                    val id=save(null,parent,o.getString("title").take(1000),o.optString("detail").take(20000),o.optLong("reminder").coerceIn(0L,4102444800000L),o.optInt("priority",2).coerceIn(0,4),o.optString("category","อื่นๆ").take(80),o.optBoolean("focusLock"),o.optInt("repeat").takeIf{it==1||it==7}?:0,o.optInt("advance").coerceIn(0,1440))
+                    flag(id,"done",o.optBoolean("done"));flag(id,"collapsed",o.optBoolean("collapsed"));ids[o.getLong("id")]=id;iter.remove()
+                }
+                require(pending.size<before){"Invalid task cycle"}
+            }
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+        return ids.values.toList()
     }
 }

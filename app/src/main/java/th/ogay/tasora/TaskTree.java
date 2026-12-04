@@ -10,13 +10,19 @@ public final class TaskTree {
         }
     }
     public static List<Row> flatten(List<Task> tasks, int filter) {
+        return flatten(tasks,filter,false);
+    }
+    public static List<Row> flatten(List<Task> tasks, int filter, boolean priority) {
         Map<Long,List<Task>> groups=new HashMap<>();
         for(Task t:tasks) groups.computeIfAbsent(t.parent,k->new ArrayList<>()).add(t);
-        for(List<Task> children:groups.values()) children.sort(Comparator.comparingInt((Task t)->t.position).thenComparingLong(t->t.id));
+        Comparator<Task> order=Comparator.comparingInt((Task t)->t.position).thenComparingLong(t->t.id);
+        if(priority) order=Comparator.comparingInt((Task t)->t.priority).thenComparing(order);
+        for(List<Task> children:groups.values()) children.sort(order);
         List<Row> rows=new ArrayList<>();
         if(filter==0) walk(groups,0,new boolean[0],rows);
         else {
-            for(Task t:tasks) if(t.done==(filter==2)) rows.add(new Row(t,new boolean[0],true,false));
+            List<Task> sorted=new ArrayList<>(tasks);if(priority)sorted.sort(order);
+            for(Task t:sorted) if(filter==3 ? !t.done && t.reminder>0 && t.reminder<System.currentTimeMillis() : t.done==(filter==2)) rows.add(new Row(t,new boolean[0],true,false));
         }
         return rows;
     }

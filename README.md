@@ -1,16 +1,18 @@
-# Tasora v0.1.0
+# Tasora v0.2.0
 
-Lightweight native Android task manager (Kotlin + Java). ColorOS-inspired UI with system light/dark theme, nested task trees and offline SQLite storage.
+Native Kotlin + Java, ColorOS-inspired UI, offline SQLite. Android 8.0+.
 
-## Features
-- Create, edit, complete and delete tasks and nested subtasks.
-- Draw tree connectors, collapse/expand branches; filter by status.
-- Swipe left or long-press for editing, reordering and reparenting.
-- Schedule local reminders using inexact AlarmManager; restore future alarms after reboot.
-- No network permission, polling or persistent background service.
+- Existing task tree, nested subtasks, collapse, edit, move and status filters.
+- P0–P4 priority, optional priority sort, built-in and custom categories, search and overdue filter.
+- Daily/weekly recurrence advances the reminder to the next future occurrence when completed; a recurring task stays pending.
+- Optional advance alert (15 min, 1 hr, 1 day) plus due notification. Inexact alarms may be delayed.
+- Focus elapsed timer, opt-in Android screen pinning, completion releases Focus, user can exit at any time, local history (last 100).
+- JSON export and additive import via system document picker; import validates IDs and cycles, remaps parents, caps file size at 5 MB and 5000 tasks.
+- Undo most recent completion or deletion in current process (deleted tasks restored with new IDs).
+- Drag handle for sibling reordering in unfiltered manual mode for leaf/collapsed tasks; menu still supports moving branches.
+- Home widget displays top three pending tasks; Quick Settings tile opens Tasora.
+- Database v1→v2 migration preserves tasks. No internet permission or permanent background service.
 
-## Build
-JDK 17, Gradle 8.9, Android SDK 35. Run `gradle :app:assembleDebug`. CI builds and uploads a debug APK as an artifact and pre-release. Android 8.0+.
+Build: JDK 17, Gradle 8.9, Android SDK 35. `gradle :app:assembleDebug :app:lintDebug`. GitHub Actions publishes debug pre-release.
 
-## Preview limitations
-Inexact alarms may be delayed by Android/ColorOS battery restrictions. Enable notification permission. Reordering/reparenting is via menus rather than drag and drop; visual indentation is capped at ten levels while the data supports deeper nesting. Completion is independent per task. The APK is debug-signed, not a production Play Store release. No v1.1 focus lock or priority/category features.
+Limitations: Focus uses user-exitable Android screen pinning rather than device-owner kiosk mode or accessibility interception. It does not guarantee blocking all apps, and users must explicitly initiate a focus session. Focus is elapsed time, not a countdown with background alarm. Filtered results are flat. Drag is restricted to same-parent collapsed branches/leaves. No dedicated Live Alerts OEM integration, dependencies, or essential-app allowlist. Exact alarm delivery, real-device ColorOS compatibility and update signing continuity require device testing. JSON backup contains tasks, not focus history/settings.
