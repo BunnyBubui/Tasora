@@ -47,6 +47,8 @@ class MainActivity:Activity(){
         prioritySort=prefs.getBoolean("prioritySort",false)
         focus=FocusSession(this,findViewById(R.id.focus_status))
         findViewById<View>(R.id.tools).setOnClickListener{tools()}
+        findViewById<View>(R.id.focus_launch).setOnClickListener{if(focus.taskId>0)focus.controls() else chooseFocus()}
+        findViewById<View>(R.id.today).setOnClickListener{dailyOverview()}
         findViewById<EditText>(R.id.search).addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit;override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s.toString();if(::adapter.isInitialized&&loaded)render()};override fun afterTextChanged(s:Editable?)=Unit})
         adapter=TaskAdapter({t,v->toggle(t,v)},{edit(it,it.parent)},{edit(null,it.id)},{t->change{store.flag(t.id,"collapsed",!t.collapsed)}},{menu(it)})
         val list=findViewById<RecyclerView>(R.id.tasks)
@@ -91,6 +93,8 @@ class MainActivity:Activity(){
         val done=tasks.count{it.done};findViewById<TextView>(R.id.summary).text="เสร็จแล้ว "+done+" / "+tasks.size+" งาน"
         findViewById<ProgressBar>(R.id.progress).progress=if(tasks.isEmpty())0 else done*100/tasks.size
         findViewById<TextView>(R.id.filter).text=filters[filter]+" ▾"
+        findViewById<TextView>(R.id.pending_count).text=(tasks.size-done).toString()
+        findViewById<TextView>(R.id.done_count).text=done.toString()
         if(focus.taskId>0 && (tasks.none{it.id==focus.taskId&&!it.done} || focus.taskId in adapter.blockedIds))focus.stop("งานเสร็จ ถูกลบ หรือรองานก่อนหน้า")
     }
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
@@ -98,7 +102,7 @@ class MainActivity:Activity(){
         var reminder=task?.reminder?:0L
         val priority=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("P0 ด่วนที่สุด","P1 สูง","P2 ปกติ","P3 ต่ำ","P4 ภายหลัง"));setSelection(task?.priority?:2)}
         val categoryEdit=AutoCompleteTextView(this).apply{hint="หมวดหมู่ (พิมพ์เองได้)";setSingleLine();setAdapter(ArrayAdapter(this@MainActivity,android.R.layout.simple_dropdown_item_1line,(TaskExtras.categories.toList()+tasks.map{it.category}).distinct()));threshold=0;setText(task?.category?:"อื่นๆ");setOnFocusChangeListener{_,has->if(has)showDropDown()}}
-        val lock=CheckBox(this).apply{text="Focus Lock เมื่อเริ่มโฟกัส";isChecked=task?.focusLock?:false}
+        val lock=Switch(this).apply{text="ล็อกแอปเมื่อเริ่ม Focus";isChecked=task?.focusLock?:false;minHeight=dp(56)}
         val repeat=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("ไม่ทำซ้ำ","ทุกวัน","ทุกสัปดาห์"));setSelection(if(task?.repeat==1)1 else if(task?.repeat==7)2 else 0)}
         val advance=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("เตือนเมื่อถึงเวลาเท่านั้น","เตือนล่วงหน้า 15 นาที","เตือนล่วงหน้า 1 ชั่วโมง","เตือนล่วงหน้า 1 วัน"));setSelection(listOf(0,15,60,1440).indexOf(task?.advance?:0).coerceAtLeast(0))}
         val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(4),dp(24),0)}
@@ -123,8 +127,14 @@ class MainActivity:Activity(){
             if(day==0)cal.add(Calendar.HOUR_OF_DAY,1) else {cal.add(Calendar.DAY_OF_YEAR,1);cal.set(Calendar.HOUR_OF_DAY,9);cal.set(Calendar.MINUTE,0)}
             cal.set(Calendar.SECOND,0);cal.set(Calendar.MILLISECOND,0);reminder=cal.timeInMillis;updateTime()
         }},LinearLayout.LayoutParams(0,dp(48),1f))}
-        layout.addView(title);layout.addView(detail);layout.addView(priority);layout.addView(categoryEdit);layout.addView(lock);layout.addView(repeat);layout.addView(advance);layout.addView(quick);layout.addView(time);layout.addView(clear)
-        val scroll=ScrollView(this).apply{addView(layout)}
+        fun heading(text:String){layout.addView(TextView(this).apply{this.text=text;setTextColor(getColor(R.color.muted));textSize=13f;setPadding(dp(4),dp(18),0,dp(6))})}
+        fun field(view:View){view.setBackgroundResource(R.drawable.field_bg);view.setPadding(dp(16),dp(10),dp(16),dp(10));view.minimumHeight=dp(52);layout.addView(view)}
+        heading("รายละเอียดงาน");field(title);layout.addView(View(this),LinearLayout.LayoutParams(1,dp(8)));field(detail)
+        heading("ความสำคัญ");field(priority);heading("หมวดหมู่");field(categoryEdit)
+        heading("Focus");layout.addView(lock)
+        heading("การแจ้งเตือน");field(repeat);layout.addView(View(this),LinearLayout.LayoutParams(1,dp(8)));field(advance)
+        layout.addView(quick);layout.addView(time);layout.addView(clear)
+        val scroll=ScrollView(this).apply{isFillViewport=true;addView(layout)}
         val dialog=AlertDialog.Builder(this).setTitle(if(task!=null)"แก้ไขงาน" else if(parent==0L)"งานใหม่" else "งานย่อยใหม่").setView(scroll).setNegativeButton("ยกเลิก",null).setPositiveButton("บันทึก",null).create()
         dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val name=title.text.toString().trim();if(name.isEmpty()){title.error="กรอกชื่องาน";return@setOnClickListener}
@@ -209,6 +219,7 @@ class MainActivity:Activity(){
         if(request==20){val snapshot=TaskExtras.export(tasks);worker.execute{try{contentResolver.openOutputStream(uri,"wt")?.use{it.write(snapshot.toByteArray(Charsets.UTF_8))}?:error("No stream");runOnUiThread{Toast.makeText(this,"ส่งออกแล้ว",Toast.LENGTH_SHORT).show()}}catch(e:Exception){runOnUiThread{Toast.makeText(this,"ส่งออกไม่สำเร็จ",Toast.LENGTH_SHORT).show()}}}}
         if(request==21)change{val raw=contentResolver.openInputStream(uri)?.use{input->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=input.read(buf);if(n<0)break;out.write(buf,0,n);require(out.size()<=5*1024*1024)};out.toString("UTF-8")}?:error("No stream");val ids=store.importTasks(raw);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}}
     }
+    override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus&&::focus.isInitialized)focus.refresh()}
     override fun onResume(){super.onResume();if(::focus.isInitialized)focus.resume();if(loaded)change{}}
     override fun onPause(){if(::focus.isInitialized)focus.pause();super.onPause()}
 }

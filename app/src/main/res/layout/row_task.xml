@@ -1,13 +1,19 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="68dp" android:orientation="horizontal" android:gravity="center_vertical">
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:minHeight="86dp">
     <th.ogay.tasora.BranchView android:id="@+id/branches" android:layout_width="0dp" android:layout_height="match_parent"/>
-    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:minHeight="64dp" android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/card_bg" android:layout_marginVertical="3dp">
-        <TextView android:id="@+id/drag_handle" android:layout_width="24dp" android:layout_height="48dp" android:gravity="center" android:text="⋮" android:textColor="@color/muted" android:contentDescription="ลากเพื่อจัดลำดับ"/>
-        <CheckBox android:id="@+id/done" android:layout_width="48dp" android:layout_height="48dp" android:contentDescription="เสร็จสิ้น" android:buttonTint="@color/accent"/>
-        <LinearLayout android:id="@+id/body" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:paddingVertical="9dp">
-            <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="16sp" android:textColor="@color/ink" android:textStyle="bold"/>
-            <TextView android:id="@+id/detail" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:textColor="@color/muted" android:maxLines="2" android:ellipsize="end"/>
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:background="@drawable/card_bg" android:layout_marginVertical="4dp" android:paddingStart="6dp" android:paddingEnd="8dp" android:paddingTop="4dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+            <CheckBox android:id="@+id/done" android:layout_width="48dp" android:layout_height="48dp" android:button="@drawable/task_check" android:buttonTint="@null" android:contentDescription="เสร็จสิ้น"/>
+            <LinearLayout android:id="@+id/body" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:minHeight="52dp" android:gravity="center_vertical" android:orientation="vertical" android:paddingVertical="6dp" android:background="?android:attr/selectableItemBackground">
+                <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="16sp" android:textColor="@color/ink" android:fontFamily="sans-serif-medium"/>
+                <TextView android:id="@+id/detail" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="@color/muted" android:maxLines="3" android:ellipsize="end"/>
+            </LinearLayout>
+            <ImageButton android:id="@+id/more" style="@style/TasoraIconButton" android:src="@drawable/ic_more" android:contentDescription="เมนูงาน"/>
         </LinearLayout>
-        <TextView android:id="@+id/expand" android:layout_width="40dp" android:layout_height="48dp" android:gravity="center" android:textColor="@color/muted" android:textSize="18sp" android:contentDescription="ย่อหรือขยาย"/>
-        <TextView android:id="@+id/child" android:layout_width="40dp" android:layout_height="48dp" android:gravity="center" android:text="+" android:textColor="@color/accent" android:textSize="23sp" android:contentDescription="เพิ่มงานย่อย"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical">
+            <TextView android:id="@+id/meta" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end" android:paddingStart="12dp" android:textSize="12sp" android:textColor="@color/accent"/>
+            <ImageButton android:id="@+id/drag_handle" style="@style/TasoraIconButton" android:src="@drawable/ic_drag" android:contentDescription="ลากเพื่อจัดลำดับ"/>
+            <ImageButton android:id="@+id/expand" style="@style/TasoraIconButton" android:src="@drawable/ic_expand" android:contentDescription="ย่อหรือขยายงานย่อย"/>
+            <ImageButton android:id="@+id/child" style="@style/TasoraIconButton" android:src="@drawable/ic_add" android:contentDescription="เพิ่มงานย่อย"/>
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

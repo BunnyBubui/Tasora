@@ -1,4 +1,4 @@
-# Tasora v0.3.0
+# Tasora v0.4.0
 
 Native Kotlin + Java, ColorOS-inspired UI, offline SQLite. Android 8.0+.
 
@@ -23,3 +23,12 @@ Limitations: Focus uses user-exitable Android screen pinning rather than device-
 - One-shot Focus goal notification via AlarmManager, restored on boot or package update. No persistent service. Android may defer alarms, and notification permission is required.
 - Focus history shows session count and total retained time. Screen pinning remains voluntary and emergency exit is available. All-app enforcement and essential-app allowlist are not implemented; normal Android does not provide a consumer-app kiosk policy without managed-device provisioning.
 - Unit tests cover dependency cycles, blocked chains, missing references and recurring prerequisites.
+
+
+## v0.4: Focus Lock and native UI
+- Task-level Focus Lock now selects locking automatically when starting that task. The active status displays the OS-reported state, not a claimed lock. If pinning was declined or exited, the status explicitly says unlocked and offers a manual retry. Timer-only mode remains available for unmarked tasks.
+- Android Screen Pinning works on ordinary devices with user confirmation. Managed dedicated devices can use true Lock Task Mode when an administrator's DPC allowlists th.ogay.tasora. Tasora does not silently provision device ownership or intercept other apps. On managed devices, configure the DPC's lock task features and allowlist intentionally. See https://developer.android.com/work/dpc/dedicated-devices/lock-task-mode .
+- Completion and explicit stop request exit from either OS lock state; timed goals notify without ending the task. Emergency stop remains available. Do not use managed lock on a primary phone without a recovery plan.
+- Native ColorOS-inspired design: shared blue/neutral day/night colors, circular checks, vector icons, ripple buttons, grouped task cards, visible task menu and add-subtask controls, direct Focus and Today shortcuts, and labeled edit fields. No proprietary OPPO framework or bundled fonts; system font and native dialogs are retained. Deep trees compress indentation past six levels.
+- Existing SQLite schema and task functions remain unchanged. No new service, overlay, accessibility permission, or background polling.
+- Device acceptance: check screen pin confirmation/cancel, system unpin and retry, completing a recurring/normal task, emergency stop, rotating/relaunching, denied notifications, managed-device lock, light/dark themes and 320dp width. CI build/lint does not substitute for these tests.

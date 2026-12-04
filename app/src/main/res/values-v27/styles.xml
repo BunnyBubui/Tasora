@@ -8,5 +8,10 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:buttonStyle">@style/TasoraSecondaryButton</item>
+        <item name="android:colorControlActivated">@color/accent</item>
+        <item name="android:colorControlNormal">@color/muted</item>
+        <item name="android:colorBackground">@color/card</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
     </style>
 </resources>
