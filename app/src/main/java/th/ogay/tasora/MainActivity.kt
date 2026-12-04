@@ -6,6 +6,7 @@ import android.text.Editable
 import android.app.*
 import android.os.*
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.view.*
 import android.widget.*
 import androidx.recyclerview.widget.*
@@ -29,6 +30,7 @@ class MainActivity:Activity(){
     private var dragParent:Long?=null
     private var dragIds:MutableList<Long>?=null
     private val prefs by lazy{getSharedPreferences("settings",MODE_PRIVATE)}
+    private val drop=DropMenu()
     override fun onCreate(state:Bundle?){
         super.onCreate(state);setContentView(R.layout.activity_main)
         store=TaskStore(this);Reminder.channel(this)
@@ -49,8 +51,9 @@ class MainActivity:Activity(){
         findViewById<View>(R.id.tools).setOnClickListener{tools()}
         findViewById<View>(R.id.focus_launch).setOnClickListener{if(focus.taskId>0)focus.controls() else chooseFocus()}
         findViewById<View>(R.id.today).setOnClickListener{dailyOverview()}
+        listOf(R.id.tools,R.id.today,R.id.focus_launch,R.id.filter,R.id.add,R.id.focus_status).forEach{findViewById<View>(it).pressable()}
         findViewById<EditText>(R.id.search).addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit;override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s.toString();if(::adapter.isInitialized&&loaded)render()};override fun afterTextChanged(s:Editable?)=Unit})
-        adapter=TaskAdapter({t,v->toggle(t,v)},{edit(it,it.parent)},{edit(null,it.id)},{t->change{store.flag(t.id,"collapsed",!t.collapsed)}},{menu(it)})
+        adapter=TaskAdapter({t,v->toggle(t,v)},{edit(it,it.parent)},{edit(null,it.id)},{t->change{store.flag(t.id,"collapsed",!t.collapsed)}},{t,v->menu(t,v)})
         val list=findViewById<RecyclerView>(R.id.tasks)
         list.layoutManager=LinearLayoutManager(this);list.adapter=adapter;list.itemAnimator=null
         val helper=ItemTouchHelper(object:ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN,ItemTouchHelper.LEFT){
@@ -72,12 +75,13 @@ class MainActivity:Activity(){
                 super.clearView(rv,h);val ids=dragIds?.toList();val parent=dragParent;dragIds=null;dragParent=null
                 if(ids!=null&&parent!=null)change{store.reorder(parent,ids)}
             }
-            override fun onSwiped(h:RecyclerView.ViewHolder,direction:Int){val p=h.bindingAdapterPosition;if(p in adapter.rows.indices){val task=adapter.rows[p].task;adapter.notifyItemChanged(p);menu(task)}else render()}
+            override fun onSwiped(h:RecyclerView.ViewHolder,direction:Int){val p=h.bindingAdapterPosition;if(p in adapter.rows.indices){val task=adapter.rows[p].task;val at=IntArray(2);list.getLocationOnScreen(at);val rect=Rect(at[0],at[1]+h.itemView.top,at[0]+list.width,at[1]+h.itemView.bottom);adapter.notifyItemChanged(p);menu(task,list,rect)}else render()}
         })
         helper.attachToRecyclerView(list)
         adapter.drag={helper.startDrag(it)}
         findViewById<View>(R.id.add).setOnClickListener{edit(null,0)}
-        findViewById<View>(R.id.filter).setOnClickListener{AlertDialog.Builder(this).setTitle("แสดงงาน").setSingleChoiceItems(filters,filter){d,i->filter=i;prefs.edit().putInt("filter",i).apply();d.dismiss();render()}.setNegativeButton("ยกเลิก",null).show()}
+        findViewById<View>(R.id.filter).setOnClickListener{v->drop.show(v,"แสดงงาน",filters.map{DropMenu.Item(it)},filter){i->filter=i;prefs.edit().putInt("filter",i).apply();renderAnimated()}}
+        adapter.animateNext=true;list.postDelayed({adapter.animateNext=false},900)
         change{}
     }
     private fun change(action:()->Unit){worker.execute{try{action();val next=store.all();try{TaskWidget.refresh(this,next)}catch(_:Exception){};runOnUiThread{if(!isDestroyed){tasks=next;loaded=true;render()}}}catch(e:Exception){runOnUiThread{if(!isDestroyed)Toast.makeText(this,"บันทึกไม่สำเร็จ",Toast.LENGTH_SHORT).show()}}}}
@@ -91,20 +95,21 @@ class MainActivity:Activity(){
         adapter.submit(rows)
         findViewById<View>(R.id.empty).visibility=if(rows.isEmpty())View.VISIBLE else View.GONE
         val done=tasks.count{it.done};findViewById<TextView>(R.id.summary).text="เสร็จแล้ว "+done+" / "+tasks.size+" งาน"
-        findViewById<ProgressBar>(R.id.progress).progress=if(tasks.isEmpty())0 else done*100/tasks.size
-        findViewById<TextView>(R.id.filter).text=filters[filter]+" ▾"
+        findViewById<ProgressBar>(R.id.progress).setProgress(if(tasks.isEmpty())0 else done*100/tasks.size,!Motion.reduced(this))
+        findViewById<TextView>(R.id.filter).text=filters[filter]
         findViewById<TextView>(R.id.pending_count).text=(tasks.size-done).toString()
         findViewById<TextView>(R.id.done_count).text=done.toString()
         if(focus.taskId>0 && (tasks.none{it.id==focus.taskId&&!it.done} || focus.taskId in adapter.blockedIds))focus.stop("งานเสร็จ ถูกลบ หรือรองานก่อนหน้า")
     }
+    private fun renderAnimated(){val list=findViewById<RecyclerView>(R.id.tasks);adapter.animateNext=true;render();list.postDelayed({adapter.animateNext=false},700)}
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun edit(task:Task?,parent:Long){
         var reminder=task?.reminder?:0L
-        val priority=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("P0 ด่วนที่สุด","P1 สูง","P2 ปกติ","P3 ต่ำ","P4 ภายหลัง"));setSelection(task?.priority?:2)}
+        val priority=DropField(this,drop,"ความสำคัญ",listOf("P0 ด่วนที่สุด","P1 สูง","P2 ปกติ","P3 ต่ำ","P4 ภายหลัง"),task?.priority?:2)
         val categoryEdit=AutoCompleteTextView(this).apply{hint="หมวดหมู่ (พิมพ์เองได้)";setSingleLine();setAdapter(ArrayAdapter(this@MainActivity,android.R.layout.simple_dropdown_item_1line,(TaskExtras.categories.toList()+tasks.map{it.category}).distinct()));threshold=0;setText(task?.category?:"อื่นๆ");setOnFocusChangeListener{_,has->if(has)showDropDown()}}
         val lock=Switch(this).apply{text="ล็อกแอปเมื่อเริ่ม Focus";isChecked=task?.focusLock?:false;minHeight=dp(56)}
-        val repeat=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("ไม่ทำซ้ำ","ทุกวัน","ทุกสัปดาห์"));setSelection(if(task?.repeat==1)1 else if(task?.repeat==7)2 else 0)}
-        val advance=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("เตือนเมื่อถึงเวลาเท่านั้น","เตือนล่วงหน้า 15 นาที","เตือนล่วงหน้า 1 ชั่วโมง","เตือนล่วงหน้า 1 วัน"));setSelection(listOf(0,15,60,1440).indexOf(task?.advance?:0).coerceAtLeast(0))}
+        val repeat=DropField(this,drop,"การทำซ้ำ",listOf("ไม่ทำซ้ำ","ทุกวัน","ทุกสัปดาห์"),if(task?.repeat==1)1 else if(task?.repeat==7)2 else 0)
+        val advance=DropField(this,drop,"การเตือนล่วงหน้า",listOf("เตือนเมื่อถึงเวลาเท่านั้น","เตือนล่วงหน้า 15 นาที","เตือนล่วงหน้า 1 ชั่วโมง","เตือนล่วงหน้า 1 วัน"),listOf(0,15,60,1440).indexOf(task?.advance?:0).coerceAtLeast(0))
         val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(4),dp(24),0)}
         val title=EditText(this).apply{hint="ชื่องาน";setSingleLine();setText(task?.title.orEmpty())}
         val detail=EditText(this).apply{hint="รายละเอียด";minLines=3;gravity=Gravity.TOP;setText(task?.detail.orEmpty())}
@@ -139,7 +144,7 @@ class MainActivity:Activity(){
         dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val name=title.text.toString().trim();if(name.isEmpty()){title.error="กรอกชื่องาน";return@setOnClickListener}
             val desc=detail.text.toString().trim();val whenAt=reminder
-            val pr=priority.selectedItemPosition;val cat=categoryEdit.text.toString().trim().ifBlank{"อื่นๆ"}.take(80);val locked=lock.isChecked;val recurrence=listOf(0,1,7)[repeat.selectedItemPosition];val early=listOf(0,15,60,1440)[advance.selectedItemPosition]
+            val pr=priority.selected;val cat=categoryEdit.text.toString().trim().ifBlank{"อื่นๆ"}.take(80);val locked=lock.isChecked;val recurrence=listOf(0,1,7)[repeat.selected];val early=listOf(0,15,60,1440)[advance.selected]
             if(task!=null&&recurrence>0&&tasks.any{it.prerequisite==task.id}){Toast.makeText(this,"งานที่เป็นเงื่อนไขของงานอื่นไม่สามารถทำซ้ำได้",Toast.LENGTH_LONG).show();return@setOnClickListener}
             if(recurrence>0&&whenAt==0L){Toast.makeText(this,"งานทำซ้ำต้องกำหนดเวลา",Toast.LENGTH_SHORT).show();return@setOnClickListener}
             if(whenAt>System.currentTimeMillis()&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)
@@ -147,17 +152,17 @@ class MainActivity:Activity(){
         }}
         dialog.show()
     }
-    private fun menu(task:Task){
-        val options=arrayOf("แก้ไข","เพิ่มงานย่อย","ย้ายขึ้น","ย้ายลง","ย้ายไปยังงานอื่น","ลบงาน","เริ่ม Focus","งานที่ต้องเสร็จก่อน")
-        AlertDialog.Builder(this).setTitle(task.title).setItems(options){_,i->when(i){
+    private fun menu(task:Task,anchor:View,rect:Rect?=null){
+        val options=arrayOf("แก้ไข","เพิ่มงานย่อย","ย้ายขึ้น","ย้ายลง","ย้ายไปยังงานอื่น","เริ่ม Focus","งานที่ต้องเสร็จก่อน","ลบงาน")
+        drop.show(anchor,rect?:DropMenu.rectOf(anchor),task.title,options.map{DropMenu.Item(it,danger=it=="ลบงาน")},-1){i->when(i){
             0->edit(task,task.parent)
             1->edit(null,task.id)
             2,3->{val siblings=tasks.filter{it.parent==task.parent};val at=siblings.indexOfFirst{it.id==task.id};val other=siblings.getOrNull(at+if(i==2)-1 else 1);if(other!=null)change{store.swap(task,other)}}
             4->changeParent(task)
-            6->if(!task.done && !Dependencies.blocked(tasks,task.id))focus.start(task) else Toast.makeText(this,"งานเสร็จแล้วหรือยังรอเงื่อนไข",Toast.LENGTH_SHORT).show()
-            7->choosePrerequisite(task)
-            5->AlertDialog.Builder(this).setTitle("ลบงานและงานย่อยทั้งหมด?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ"){_,_->val subtreeIds=subtree(task.id);if(tasks.any{it.id !in subtreeIds&&it.prerequisite in subtreeIds}){Toast.makeText(this,"ยกเลิกการเชื่อมงานที่พึ่งพางานนี้ก่อนลบ",Toast.LENGTH_LONG).show();return@setPositiveButton};val deleted=tasks.filter{it.id in subtreeIds};val json=TaskExtras.export(deleted);undo={change{val ids=store.importTasks(json,true);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}}};change{val ids=store.descendants(task.id);store.delete(ids);ids.forEach{Reminder.cancel(this,it)}}}.show()
-        }}.show()
+            5->if(!task.done && !Dependencies.blocked(tasks,task.id))focus.start(task) else Toast.makeText(this,"งานเสร็จแล้วหรือยังรอเงื่อนไข",Toast.LENGTH_SHORT).show()
+            6->choosePrerequisite(task)
+            7->AlertDialog.Builder(this).setTitle("ลบงานและงานย่อยทั้งหมด?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ"){_,_->val subtreeIds=subtree(task.id);if(tasks.any{it.id !in subtreeIds&&it.prerequisite in subtreeIds}){Toast.makeText(this,"ยกเลิกการเชื่อมงานที่พึ่งพางานนี้ก่อนลบ",Toast.LENGTH_LONG).show();return@setPositiveButton};val deleted=tasks.filter{it.id in subtreeIds};val json=TaskExtras.export(deleted);undo={change{val ids=store.importTasks(json,true);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}}};change{val ids=store.descendants(task.id);store.delete(ids);ids.forEach{Reminder.cancel(this,it)}}}.show()
+        }}
     }
     private fun choosePrerequisite(task:Task){
         val candidates=tasks.filter{Dependencies.canLink(tasks,task.id,it.id)}
@@ -186,7 +191,7 @@ class MainActivity:Activity(){
     private fun tools(){
         if(focus.isLocked){focus.controls();return}
         val options=arrayOf("หมวดหมู่","เรียงความสำคัญ: "+(if(prioritySort)"เปิด" else "ปิด"),"ย้อนกลับล่าสุด","ส่งออก JSON","นำเข้า JSON (เพิ่มงาน)","ประวัติ Focus","เริ่ม Focus","ภาพรวมวันนี้","ตั้งค่าและวิธีล็อกแอป")
-        AlertDialog.Builder(this).setTitle("เครื่องมือ").setItems(options){_,i->when(i){
+        drop.show(findViewById<View>(R.id.tools),"เครื่องมือ",options.map{DropMenu.Item(it)},-1){i->when(i){
             0->{val cats=listOf("ทุกหมวด")+ (TaskExtras.categories.toList()+tasks.map{it.category}).distinct();AlertDialog.Builder(this).setTitle("หมวดหมู่").setItems(cats.toTypedArray()){_,j->category=if(j==0)"" else cats[j];render()}.show()}
             1->{prioritySort=!prioritySort;prefs.edit().putBoolean("prioritySort",prioritySort).apply();render()}
             2->{val u=undo;undo=null;if(u!=null)u()else Toast.makeText(this,"ไม่มีรายการให้ย้อนกลับ",Toast.LENGTH_SHORT).show()}
@@ -196,7 +201,7 @@ class MainActivity:Activity(){
             6->chooseFocus()
             7->dailyOverview()
             8->AlertDialog.Builder(this).setTitle("การล็อกแอป").setMessage("เปิดการปักหมุดหน้าจอ (Screen Pinning) ในการตั้งค่าความปลอดภัยของ OPPO แล้วเลือกล็อกเมื่อเริ่ม Focus หากยังไม่ได้ล็อก แอปจะแสดงสถานะตามจริง\n\nStrict Lock ใช้ได้เฉพาะเมื่อผู้ดูแลอุปกรณ์อนุญาต Tasora ผ่าน Android DPC").setNegativeButton("ปิด",null).setPositiveButton("เปิดการตั้งค่า"){_,_->try{startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))}catch(_:Exception){startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))}}.show()
-        }}.show()
+        }}
     }
     private fun dailyOverview(){
         val now=System.currentTimeMillis()
@@ -223,5 +228,5 @@ class MainActivity:Activity(){
     }
     override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus&&::focus.isInitialized)focus.refresh()}
     override fun onResume(){super.onResume();if(::focus.isInitialized)focus.resume();if(loaded)change{}}
-    override fun onPause(){if(::focus.isInitialized)focus.pause();super.onPause()}
+    override fun onPause(){drop.dismiss(false);if(::focus.isInitialized)focus.pause();super.onPause()}
 }

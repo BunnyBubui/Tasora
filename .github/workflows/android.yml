@@ -33,18 +33,18 @@ jobs:
       - name: Compile and lint
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
       - name: Prepare APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk Tasora-v0.4.0.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Tasora-v0.5.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Tasora-v0.4.0
-          path: Tasora-v0.4.0.apk
-      - name: Publish v0.4 pre-release
+          name: Tasora-v0.5.0
+          path: Tasora-v0.5.0.apk
+      - name: Publish v0.5 pre-release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v0.4.0 >/dev/null 2>&1; then
-            gh release upload v0.4.0 Tasora-v0.4.0.apk --clobber
+          if gh release view v0.5.0 >/dev/null 2>&1; then
+            gh release upload v0.5.0 Tasora-v0.5.0.apk --clobber
           else
-            gh release create v0.4.0 Tasora-v0.4.0.apk --target "$GITHUB_SHA" --title "Tasora v0.4.0" --notes "ColorOS-inspired UI and OS-verified Focus Lock. Debug-signed preview." --prerelease
+            gh release create v0.5.0 Tasora-v0.5.0.apk --target "$GITHUB_SHA" --title "Tasora v0.5.0" --notes "ColorOS-style UI with spring dropdowns and press motion. Debug-signed preview." --prerelease
           fi

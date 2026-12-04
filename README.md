@@ -1,4 +1,4 @@
-# Tasora v0.4.0
+# Tasora v0.5.0
 
 Native Kotlin + Java, ColorOS-inspired UI, offline SQLite. Android 8.0+.
 
@@ -34,3 +34,11 @@ Limitations: Focus uses user-exitable Android screen pinning rather than device-
 - Device acceptance: check screen pin confirmation/cancel, system unpin and retry, completing a recurring/normal task, emergency stop, rotating/relaunching, denied notifications, managed-device lock, light/dark themes and 320dp width. CI build/lint does not substitute for these tests.
 
 - Focus controls include direct completion, explicit stop and retry. System settings guidance is available through Tools when unlocked. Older active sessions use OS lock state for safe release.
+
+
+## v0.5: ColorOS-style UI and motion
+- Dropdowns (list filter, task menu, tools menu, and the priority/repeat/advance fields in the edit form) are now an in-app card that grows from the control that was pressed, using the same spring as Lumora's glass menu. Press and drag over the rows, then lift to pick. Android Spinner and system list dialogs are no longer used for these.
+- Buttons shrink under the finger and spring back with a light haptic tap. Check circles bounce when turned on, the expand chevron and the filter chevron rotate, the progress bar slides, and rows rise in when the list reloads or the filter changes.
+- System dialogs keep their native content but use a rounded 28dp window and a spring entrance. Motion is skipped when system animations are off. Haptics follow the system touch-feedback setting.
+- Palette adjusted: neutral grey surface, white cards, blue accent (#1F56D6 light, #7FA8FF dark). No proprietary OPPO framework, fonts or assets are bundled; Tasora still uses the system font.
+- No change to the database, JSON backup, Focus Lock or reminders. Device checks are in docs/v0.5-ui-device-test.md.
