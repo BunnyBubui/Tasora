@@ -25,6 +25,7 @@ class MainActivity:Activity(){
     private var prioritySort=false
     private var undo:(()->Unit)?=null
     private lateinit var focus:FocusSession
+    private var loaded=false
     private var dragParent:Long?=null
     private var dragIds:MutableList<Long>?=null
     private val prefs by lazy{getSharedPreferences("settings",MODE_PRIVATE)}
@@ -46,7 +47,7 @@ class MainActivity:Activity(){
         prioritySort=prefs.getBoolean("prioritySort",false)
         focus=FocusSession(this,findViewById(R.id.focus_status))
         findViewById<View>(R.id.tools).setOnClickListener{tools()}
-        findViewById<EditText>(R.id.search).addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit;override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s.toString();render()};override fun afterTextChanged(s:Editable?)=Unit})
+        findViewById<EditText>(R.id.search).addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit;override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s.toString();if(::adapter.isInitialized&&loaded)render()};override fun afterTextChanged(s:Editable?)=Unit})
         adapter=TaskAdapter({t,v->toggle(t,v)},{edit(it,it.parent)},{edit(null,it.id)},{t->change{store.flag(t.id,"collapsed",!t.collapsed)}},{menu(it)})
         val list=findViewById<RecyclerView>(R.id.tasks)
         list.layoutManager=LinearLayoutManager(this);list.adapter=adapter;list.itemAnimator=null
@@ -77,7 +78,7 @@ class MainActivity:Activity(){
         findViewById<View>(R.id.filter).setOnClickListener{AlertDialog.Builder(this).setTitle("แสดงงาน").setSingleChoiceItems(filters,filter){d,i->filter=i;prefs.edit().putInt("filter",i).apply();d.dismiss();render()}.setNegativeButton("ยกเลิก",null).show()}
         change{}
     }
-    private fun change(action:()->Unit){worker.execute{try{action();val next=store.all();runOnUiThread{if(!isDestroyed){tasks=next;render();TaskWidget.refresh(this)}}}catch(e:Exception){runOnUiThread{if(!isDestroyed)Toast.makeText(this,"บันทึกไม่สำเร็จ",Toast.LENGTH_SHORT).show()}}}}
+    private fun change(action:()->Unit){worker.execute{try{action();val next=store.all();try{TaskWidget.refresh(this,next)}catch(_:Exception){};runOnUiThread{if(!isDestroyed){tasks=next;loaded=true;render()}}}catch(e:Exception){runOnUiThread{if(!isDestroyed)Toast.makeText(this,"บันทึกไม่สำเร็จ",Toast.LENGTH_SHORT).show()}}}}
     private fun render(){
         val base=TaskTree.flatten(tasks,filter,prioritySort)
         val rows=if(query.isBlank()&&category.isBlank())base else {
@@ -115,7 +116,13 @@ class MainActivity:Activity(){
             },cal.get(Calendar.YEAR),cal.get(Calendar.MONTH),cal.get(Calendar.DAY_OF_MONTH)).apply{datePicker.minDate=System.currentTimeMillis()}.show()
         }
         val clear=Button(this).apply{text="ลบการแจ้งเตือน";setOnClickListener{reminder=0;updateTime()}}
-        layout.addView(title);layout.addView(detail);layout.addView(priority);layout.addView(categoryEdit);layout.addView(lock);layout.addView(repeat);layout.addView(advance);layout.addView(time);layout.addView(clear)
+        val quick=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        listOf("อีก 1 ชม." to 0,"พรุ่งนี้ 09:00" to 1).forEach{(name,day)->quick.addView(Button(this).apply{text=name;setOnClickListener{
+            val cal=Calendar.getInstance()
+            if(day==0)cal.add(Calendar.HOUR_OF_DAY,1) else {cal.add(Calendar.DAY_OF_YEAR,1);cal.set(Calendar.HOUR_OF_DAY,9);cal.set(Calendar.MINUTE,0)}
+            cal.set(Calendar.SECOND,0);cal.set(Calendar.MILLISECOND,0);reminder=cal.timeInMillis;updateTime()
+        }},LinearLayout.LayoutParams(0,dp(48),1f))}
+        layout.addView(title);layout.addView(detail);layout.addView(priority);layout.addView(categoryEdit);layout.addView(lock);layout.addView(repeat);layout.addView(advance);layout.addView(quick);layout.addView(time);layout.addView(clear)
         val scroll=ScrollView(this).apply{addView(layout)}
         val dialog=AlertDialog.Builder(this).setTitle(if(task!=null)"แก้ไขงาน" else if(parent==0L)"งานใหม่" else "งานย่อยใหม่").setView(scroll).setNegativeButton("ยกเลิก",null).setPositiveButton("บันทึก",null).create()
         dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
@@ -136,7 +143,7 @@ class MainActivity:Activity(){
             2,3->{val siblings=tasks.filter{it.parent==task.parent};val at=siblings.indexOfFirst{it.id==task.id};val other=siblings.getOrNull(at+if(i==2)-1 else 1);if(other!=null)change{store.swap(task,other)}}
             4->changeParent(task)
             6->if(!task.done)focus.start(task) else Toast.makeText(this,"งานเสร็จแล้ว",Toast.LENGTH_SHORT).show()
-            5->AlertDialog.Builder(this).setTitle("ลบงานและงานย่อยทั้งหมด?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ"){_,_->val deleted=tasks.filter{it.id in subtree(task.id)};val json=TaskExtras.export(deleted);undo={change{val ids=store.importTasks(json,true);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}}};change{val ids=store.descendants(task.id);ids.forEach{Reminder.cancel(this,it)};store.delete(ids)}}.show()
+            5->AlertDialog.Builder(this).setTitle("ลบงานและงานย่อยทั้งหมด?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ"){_,_->val subtreeIds=subtree(task.id);val deleted=tasks.filter{it.id in subtreeIds};val json=TaskExtras.export(deleted);undo={change{val ids=store.importTasks(json,true);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}}};change{val ids=store.descendants(task.id);ids.forEach{Reminder.cancel(this,it)};store.delete(ids)}}.show()
         }}.show()
     }
     private fun changeParent(task:Task){
@@ -151,11 +158,10 @@ class MainActivity:Activity(){
     private fun subtree(id:Long):Set<Long>{val result=mutableSetOf(id);var n:Int;do{n=result.size;tasks.filter{it.parent in result}.forEach{result.add(it.id)}}while(n!=result.size);return result}
     private fun toggle(t:Task,v:Boolean){
         undo={change{store.restoreCompletion(t);store.all().firstOrNull{it.id==t.id}?.let{Reminder.schedule(this,it)}}}
-        if(v&&focus.taskId==t.id)focus.stop("เสร็จสิ้น")
-        change{store.complete(t.id,v);store.all().firstOrNull{it.id==t.id}?.let{Reminder.schedule(this,it)}}
+        change{store.complete(t.id,v);store.all().firstOrNull{it.id==t.id}?.let{Reminder.schedule(this,it)};if(v)runOnUiThread{if(!isDestroyed&&focus.taskId==t.id)focus.stop("เสร็จสิ้น")}}
     }
     private fun tools(){
-        val options=arrayOf("หมวดหมู่","เรียงความสำคัญ: "+(if(prioritySort)"เปิด" else "ปิด"),"ย้อนกลับล่าสุด","ส่งออก JSON","นำเข้า JSON (เพิ่มงาน)","ประวัติ Focus","เริ่ม Focus")
+        val options=arrayOf("หมวดหมู่","เรียงความสำคัญ: "+(if(prioritySort)"เปิด" else "ปิด"),"ย้อนกลับล่าสุด","ส่งออก JSON","นำเข้า JSON (เพิ่มงาน)","ประวัติ Focus","เริ่ม Focus","ภาพรวมวันนี้")
         AlertDialog.Builder(this).setTitle("เครื่องมือ").setItems(options){_,i->when(i){
             0->{val cats=listOf("ทุกหมวด")+ (TaskExtras.categories.toList()+tasks.map{it.category}).distinct();AlertDialog.Builder(this).setTitle("หมวดหมู่").setItems(cats.toTypedArray()){_,j->category=if(j==0)"" else cats[j];render()}.show()}
             1->{prioritySort=!prioritySort;prefs.edit().putBoolean("prioritySort",prioritySort).apply();render()}
@@ -164,7 +170,19 @@ class MainActivity:Activity(){
             4->AlertDialog.Builder(this).setMessage("นำเข้าจะเพิ่มงานใหม่โดยไม่ลบงานเดิม อาจเกิดงานซ้ำ").setNegativeButton("ยกเลิก",null).setPositiveButton("เลือกไฟล์"){_,_->startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),21)}.show()
             5->focus.history()
             6->chooseFocus()
+            7->dailyOverview()
         }}.show()
+    }
+    private fun dailyOverview(){
+        val now=System.currentTimeMillis()
+        val start=Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)}
+        val end=(start.clone() as Calendar).apply{add(Calendar.DAY_OF_YEAR,1)}
+        val due=tasks.filter{!it.done && it.reminder in start.timeInMillis until end.timeInMillis}
+        val late=tasks.filter{!it.done && it.reminder>0 && it.reminder<start.timeInMillis}
+        val urgent=tasks.filter{!it.done && it.priority<=1}
+        val list=(due+late+urgent).distinctBy{it.id}.sortedWith(compareBy<Task>{it.priority}.thenBy{if(it.reminder>0)it.reminder else Long.MAX_VALUE})
+        val lines=list.map{"P"+it.priority+" · "+it.title+(if(it.reminder in 1L until now)" · เกินกำหนด" else "")}.toTypedArray()
+        AlertDialog.Builder(this).setTitle("วันนี้ "+due.size+" · ค้าง "+late.size+" · สำคัญ "+urgent.size).setItems(if(lines.isEmpty())arrayOf("ไม่มีงานเร่งด่วน")else lines){_,i->if(i in list.indices)edit(list[i],list[i].parent)}.setPositiveButton("ปิด",null).show()
     }
     private fun chooseFocus(){
         val open=tasks.filter{!it.done}.sortedBy{it.priority}

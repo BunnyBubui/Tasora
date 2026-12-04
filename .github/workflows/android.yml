@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+concurrency:
+  group: tasora-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
@@ -28,7 +31,7 @@ jobs:
           fi
           ls "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools"
       - name: Compile and lint
-        run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
       - name: Prepare APK
         run: cp app/build/outputs/apk/debug/app-debug.apk Tasora-v0.2.0.apk
       - uses: actions/upload-artifact@v4
