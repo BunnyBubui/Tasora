@@ -32,3 +32,5 @@ Limitations: Focus uses user-exitable Android screen pinning rather than device-
 - Native ColorOS-inspired design: shared blue/neutral day/night colors, circular checks, vector icons, ripple buttons, grouped task cards, visible task menu and add-subtask controls, direct Focus and Today shortcuts, and labeled edit fields. No proprietary OPPO framework or bundled fonts; system font and native dialogs are retained. Deep trees compress indentation past six levels.
 - Existing SQLite schema and task functions remain unchanged. No new service, overlay, accessibility permission, or background polling.
 - Device acceptance: check screen pin confirmation/cancel, system unpin and retry, completing a recurring/normal task, emergency stop, rotating/relaunching, denied notifications, managed-device lock, light/dark themes and 320dp width. CI build/lint does not substitute for these tests.
+
+- Focus controls include direct completion, explicit stop and retry. System settings guidance is available through Tools when unlocked. Older active sessions use OS lock state for safe release.

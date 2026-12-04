@@ -45,7 +45,7 @@ class MainActivity:Activity(){
         findViewById<TextView>(R.id.date).text=DateFormat.getDateInstance(DateFormat.FULL).format(Date())
         filter=prefs.getInt("filter",0).coerceIn(0,3)
         prioritySort=prefs.getBoolean("prioritySort",false)
-        focus=FocusSession(this,findViewById(R.id.focus_status))
+        focus=FocusSession(this,findViewById(R.id.focus_status)){id->tasks.firstOrNull{it.id==id&&!it.done}?.let{toggle(it,true)}}
         findViewById<View>(R.id.tools).setOnClickListener{tools()}
         findViewById<View>(R.id.focus_launch).setOnClickListener{if(focus.taskId>0)focus.controls() else chooseFocus()}
         findViewById<View>(R.id.today).setOnClickListener{dailyOverview()}
@@ -184,7 +184,8 @@ class MainActivity:Activity(){
         change{store.complete(t.id,v);store.all().firstOrNull{it.id==t.id}?.let{Reminder.schedule(this,it)};if(v)runOnUiThread{if(!isDestroyed&&focus.taskId==t.id)focus.stop("เสร็จสิ้น")}}
     }
     private fun tools(){
-        val options=arrayOf("หมวดหมู่","เรียงความสำคัญ: "+(if(prioritySort)"เปิด" else "ปิด"),"ย้อนกลับล่าสุด","ส่งออก JSON","นำเข้า JSON (เพิ่มงาน)","ประวัติ Focus","เริ่ม Focus","ภาพรวมวันนี้")
+        if(focus.isLocked){focus.controls();return}
+        val options=arrayOf("หมวดหมู่","เรียงความสำคัญ: "+(if(prioritySort)"เปิด" else "ปิด"),"ย้อนกลับล่าสุด","ส่งออก JSON","นำเข้า JSON (เพิ่มงาน)","ประวัติ Focus","เริ่ม Focus","ภาพรวมวันนี้","ตั้งค่าและวิธีล็อกแอป")
         AlertDialog.Builder(this).setTitle("เครื่องมือ").setItems(options){_,i->when(i){
             0->{val cats=listOf("ทุกหมวด")+ (TaskExtras.categories.toList()+tasks.map{it.category}).distinct();AlertDialog.Builder(this).setTitle("หมวดหมู่").setItems(cats.toTypedArray()){_,j->category=if(j==0)"" else cats[j];render()}.show()}
             1->{prioritySort=!prioritySort;prefs.edit().putBoolean("prioritySort",prioritySort).apply();render()}
@@ -194,6 +195,7 @@ class MainActivity:Activity(){
             5->focus.history()
             6->chooseFocus()
             7->dailyOverview()
+            8->AlertDialog.Builder(this).setTitle("การล็อกแอป").setMessage("เปิดการปักหมุดหน้าจอ (Screen Pinning) ในการตั้งค่าความปลอดภัยของ OPPO แล้วเลือกล็อกเมื่อเริ่ม Focus หากยังไม่ได้ล็อก แอปจะแสดงสถานะตามจริง\n\nStrict Lock ใช้ได้เฉพาะเมื่อผู้ดูแลอุปกรณ์อนุญาต Tasora ผ่าน Android DPC").setNegativeButton("ปิด",null).setPositiveButton("เปิดการตั้งค่า"){_,_->try{startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))}catch(_:Exception){startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))}}.show()
         }}.show()
     }
     private fun dailyOverview(){

@@ -16,7 +16,7 @@ import java.util.Date
 import java.util.Locale
 
 /** Uses the OS lock state as the source of truth, never a preference as proof of locking. */
-class FocusSession(private val activity: Activity, private val label: TextView) {
+class FocusSession(private val activity: Activity, private val label: TextView, private val complete: (Long) -> Unit) {
     private val prefs = activity.getSharedPreferences("focus", 0)
     private val manager = activity.getSystemService(ActivityManager::class.java)
     private val policy = activity.getSystemService(DevicePolicyManager::class.java)
@@ -24,8 +24,9 @@ class FocusSession(private val activity: Activity, private val label: TextView) 
     val taskId: Long get() = prefs.getLong("id", 0)
     private val started: Long get() = prefs.getLong("started", 0)
     private val goal: Long get() = prefs.getLong("goal", 0)
-    private val wantsLock: Boolean get() = prefs.getBoolean("lockRequested", false)
+    private val wantsLock: Boolean get() = prefs.getBoolean("lockRequested", mode != ActivityManager.LOCK_TASK_MODE_NONE)
     private val mode: Int get() = manager.lockTaskModeState
+    val isLocked: Boolean get() = mode != ActivityManager.LOCK_TASK_MODE_NONE
     private val managed: Boolean get() = policy.isLockTaskPermitted(activity.packageName)
     private val tick = object : Runnable {
         override fun run() {
@@ -73,7 +74,7 @@ class FocusSession(private val activity: Activity, private val label: TextView) 
                 prefs.edit().putLong("id", task.id).putLong("started", System.currentTimeMillis())
                     .putLong("goal", minutes[selection]*60000L).putString("title", task.title)
                     .putBoolean("lockRequested", lock).apply()
-                if (minutes[selection] > 0 && android.os.Build.VERSION.SDK_INT >= 33 &&
+                if (!lock && minutes[selection] > 0 && android.os.Build.VERSION.SDK_INT >= 33 &&
                     activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
                 }
@@ -101,23 +102,32 @@ class FocusSession(private val activity: Activity, private val label: TextView) 
 
     fun controls() {
         if (taskId <= 0) return
-        val builder = AlertDialog.Builder(activity).setTitle("Focus")
-            .setMessage(prefs.getString("title", "") + "\n" + modeLabel() +
-                "\n\nทำงานให้เสร็จเพื่อปลดล็อก หรือหยุดเมื่อจำเป็น")
+        val builder = AlertDialog.Builder(activity).setTitle(prefs.getString("title", "") + "\n" + modeLabel())
+            .setItems(if (wantsLock && mode == ActivityManager.LOCK_TASK_MODE_NONE)
+                arrayOf("ทำงานเสร็จสิ้น", "ล็อกอีกครั้ง", "หยุด Focus")
+                else arrayOf("ทำงานเสร็จสิ้น", "หยุด Focus")) { _, choice ->
+                if (choice == 0) complete(taskId)
+                else if (choice == 1 && wantsLock && mode == ActivityManager.LOCK_TASK_MODE_NONE) requestLock()
+                else AlertDialog.Builder(activity).setTitle("หยุด Focus?")
+                    .setMessage("ปลดล็อกทันที โดยไม่เปลี่ยนสถานะงาน")
+                    .setNegativeButton("ทำต่อ", null)
+                    .setPositiveButton("หยุด") { _, _ -> stop("หยุดโดยผู้ใช้") }.show()
+            }
             .setNegativeButton("ทำต่อ", null)
-            .setPositiveButton("หยุด Focus") { _, _ -> stop("หยุดโดยผู้ใช้") }
-        if (wantsLock && mode == ActivityManager.LOCK_TASK_MODE_NONE)
-            builder.setNeutralButton("ล็อกอีกครั้ง") { _, _ -> requestLock() }
         builder.show()
     }
 
     fun stop(reason: String) {
         if (taskId <= 0) return
-        if (wantsLock && mode != ActivityManager.LOCK_TASK_MODE_NONE) {
+        if (mode != ActivityManager.LOCK_TASK_MODE_NONE) {
             try { activity.stopLockTask() } catch (_: Exception) {
                 Toast.makeText(activity, "ปลดล็อกไม่สำเร็จ ลองหยุดอีกครั้งหรือใช้ทางออกของระบบ", Toast.LENGTH_LONG).show()
                 return
             }
+        }
+        if (mode != ActivityManager.LOCK_TASK_MODE_NONE) {
+            Toast.makeText(activity, "ระบบยังล็อกอยู่ ลองหยุดอีกครั้ง", Toast.LENGTH_LONG).show()
+            return
         }
         val history = try { JSONArray(prefs.getString("history", "[]")) } catch (_: Exception) { JSONArray() }
         val out = JSONArray()
