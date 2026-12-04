@@ -33,18 +33,18 @@ jobs:
       - name: Compile and lint
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
       - name: Prepare APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk Tasora-v0.2.0.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Tasora-v0.3.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Tasora-v0.2.0
-          path: Tasora-v0.2.0.apk
-      - name: Publish v0.2 pre-release
+          name: Tasora-v0.3.0
+          path: Tasora-v0.3.0.apk
+      - name: Publish v0.3 pre-release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v0.2.0 >/dev/null 2>&1; then
-            gh release upload v0.2.0 Tasora-v0.2.0.apk --clobber
+          if gh release view v0.3.0 >/dev/null 2>&1; then
+            gh release upload v0.3.0 Tasora-v0.3.0.apk --clobber
           else
-            gh release create v0.2.0 Tasora-v0.2.0.apk --target "$GITHUB_SHA" --title "Tasora v0.2.0" --notes "Task metadata, focus, recurring reminders, search, backup, widget and tile. Debug-signed preview." --prerelease
+            gh release create v0.3.0 Tasora-v0.3.0.apk --target "$GITHUB_SHA" --title "Tasora v0.3.0" --notes "Task prerequisites, Focus goal alarm, migration and regression tests. Debug-signed preview." --prerelease
           fi

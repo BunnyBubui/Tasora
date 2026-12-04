@@ -85,12 +85,13 @@ class MainActivity:Activity(){
             val matched=tasks.filter{t->(query.isBlank()||t.title.contains(query,true)||t.detail.contains(query,true))&&(category.isBlank()||t.category==category)}
             TaskTree.flatten(matched,if(filter==0)1 else filter,prioritySort).let{list->if(filter==0) list+TaskTree.flatten(matched,2,prioritySort) else list}
         }
+        adapter.blockedIds=Dependencies.blockedIds(tasks)
         adapter.submit(rows)
         findViewById<View>(R.id.empty).visibility=if(rows.isEmpty())View.VISIBLE else View.GONE
         val done=tasks.count{it.done};findViewById<TextView>(R.id.summary).text="เสร็จแล้ว "+done+" / "+tasks.size+" งาน"
         findViewById<ProgressBar>(R.id.progress).progress=if(tasks.isEmpty())0 else done*100/tasks.size
         findViewById<TextView>(R.id.filter).text=filters[filter]+" ▾"
-        if(focus.taskId>0 && tasks.none{it.id==focus.taskId&&!it.done})focus.stop("งานเสร็จหรือถูกลบ")
+        if(focus.taskId>0 && (tasks.none{it.id==focus.taskId&&!it.done} || focus.taskId in adapter.blockedIds))focus.stop("งานเสร็จ ถูกลบ หรือรองานก่อนหน้า")
     }
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun edit(task:Task?,parent:Long){
@@ -129,6 +130,7 @@ class MainActivity:Activity(){
             val name=title.text.toString().trim();if(name.isEmpty()){title.error="กรอกชื่องาน";return@setOnClickListener}
             val desc=detail.text.toString().trim();val whenAt=reminder
             val pr=priority.selectedItemPosition;val cat=categoryEdit.text.toString().trim().ifBlank{"อื่นๆ"}.take(80);val locked=lock.isChecked;val recurrence=listOf(0,1,7)[repeat.selectedItemPosition];val early=listOf(0,15,60,1440)[advance.selectedItemPosition]
+            if(task!=null&&recurrence>0&&tasks.any{it.prerequisite==task.id}){Toast.makeText(this,"งานที่เป็นเงื่อนไขของงานอื่นไม่สามารถทำซ้ำได้",Toast.LENGTH_LONG).show();return@setOnClickListener}
             if(recurrence>0&&whenAt==0L){Toast.makeText(this,"งานทำซ้ำต้องกำหนดเวลา",Toast.LENGTH_SHORT).show();return@setOnClickListener}
             if(whenAt>System.currentTimeMillis()&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)
             change{val id=store.save(task?.id,parent,name,desc,whenAt,pr,cat,locked,recurrence,early);if(task==null&&parent!=0L)store.flag(parent,"collapsed",false);store.all().firstOrNull{it.id==id}?.let{Reminder.schedule(this,it)}};dialog.dismiss()
@@ -136,15 +138,25 @@ class MainActivity:Activity(){
         dialog.show()
     }
     private fun menu(task:Task){
-        val options=arrayOf("แก้ไข","เพิ่มงานย่อย","ย้ายขึ้น","ย้ายลง","ย้ายไปยังงานอื่น","ลบงาน","เริ่ม Focus")
+        val options=arrayOf("แก้ไข","เพิ่มงานย่อย","ย้ายขึ้น","ย้ายลง","ย้ายไปยังงานอื่น","ลบงาน","เริ่ม Focus","งานที่ต้องเสร็จก่อน")
         AlertDialog.Builder(this).setTitle(task.title).setItems(options){_,i->when(i){
             0->edit(task,task.parent)
             1->edit(null,task.id)
             2,3->{val siblings=tasks.filter{it.parent==task.parent};val at=siblings.indexOfFirst{it.id==task.id};val other=siblings.getOrNull(at+if(i==2)-1 else 1);if(other!=null)change{store.swap(task,other)}}
             4->changeParent(task)
-            6->if(!task.done)focus.start(task) else Toast.makeText(this,"งานเสร็จแล้ว",Toast.LENGTH_SHORT).show()
-            5->AlertDialog.Builder(this).setTitle("ลบงานและงานย่อยทั้งหมด?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ"){_,_->val subtreeIds=subtree(task.id);val deleted=tasks.filter{it.id in subtreeIds};val json=TaskExtras.export(deleted);undo={change{val ids=store.importTasks(json,true);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}}};change{val ids=store.descendants(task.id);ids.forEach{Reminder.cancel(this,it)};store.delete(ids)}}.show()
+            6->if(!task.done && !Dependencies.blocked(tasks,task.id))focus.start(task) else Toast.makeText(this,"งานเสร็จแล้วหรือยังรอเงื่อนไข",Toast.LENGTH_SHORT).show()
+            7->choosePrerequisite(task)
+            5->AlertDialog.Builder(this).setTitle("ลบงานและงานย่อยทั้งหมด?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ"){_,_->val subtreeIds=subtree(task.id);if(tasks.any{it.id !in subtreeIds&&it.prerequisite in subtreeIds}){Toast.makeText(this,"ยกเลิกการเชื่อมงานที่พึ่งพางานนี้ก่อนลบ",Toast.LENGTH_LONG).show();return@setPositiveButton};val deleted=tasks.filter{it.id in subtreeIds};val json=TaskExtras.export(deleted);undo={change{val ids=store.importTasks(json,true);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}}};change{val ids=store.descendants(task.id);store.delete(ids);ids.forEach{Reminder.cancel(this,it)}}}.show()
         }}.show()
+    }
+    private fun choosePrerequisite(task:Task){
+        val candidates=tasks.filter{Dependencies.canLink(tasks,task.id,it.id)}
+        val options=(listOf("ไม่กำหนดเงื่อนไข")+candidates.map{(if(it.done)"✓ " else "○ ")+it.title}).toTypedArray()
+        val selected=if(task.prerequisite==0L)0 else candidates.indexOfFirst{it.id==task.prerequisite}+1
+        AlertDialog.Builder(this).setTitle("งานที่ต้องเสร็จก่อน").setSingleChoiceItems(options,selected){d,i->
+            val id=if(i==0)0L else candidates[i-1].id
+            change{store.setPrerequisite(task.id,id)};d.dismiss()
+        }.setNegativeButton("ยกเลิก",null).show()
     }
     private fun changeParent(task:Task){
         val blocked=mutableSetOf(task.id)
@@ -157,6 +169,7 @@ class MainActivity:Activity(){
 
     private fun subtree(id:Long):Set<Long>{val result=mutableSetOf(id);var n:Int;do{n=result.size;tasks.filter{it.parent in result}.forEach{result.add(it.id)}}while(n!=result.size);return result}
     private fun toggle(t:Task,v:Boolean){
+        if(v && Dependencies.blocked(tasks,t.id)){Toast.makeText(this,"ทำงานก่อนหน้าให้เสร็จก่อน",Toast.LENGTH_SHORT).show();render();return}
         undo={change{store.restoreCompletion(t);store.all().firstOrNull{it.id==t.id}?.let{Reminder.schedule(this,it)}}}
         change{store.complete(t.id,v);store.all().firstOrNull{it.id==t.id}?.let{Reminder.schedule(this,it)};if(v)runOnUiThread{if(!isDestroyed&&focus.taskId==t.id)focus.stop("เสร็จสิ้น")}}
     }
@@ -185,7 +198,7 @@ class MainActivity:Activity(){
         AlertDialog.Builder(this).setTitle("วันนี้ "+due.size+" · ค้าง "+late.size+" · สำคัญ "+urgent.size).setItems(if(lines.isEmpty())arrayOf("ไม่มีงานเร่งด่วน")else lines){_,i->if(i in list.indices)edit(list[i],list[i].parent)}.setPositiveButton("ปิด",null).show()
     }
     private fun chooseFocus(){
-        val open=tasks.filter{!it.done}.sortedBy{it.priority}
+        val open=tasks.filter{!it.done && it.id !in adapter.blockedIds}.sortedBy{it.priority}
         if(open.isEmpty()){Toast.makeText(this,"ไม่มีงานที่ยังไม่เสร็จ",Toast.LENGTH_SHORT).show();return}
         AlertDialog.Builder(this).setTitle("เลือกงานโฟกัส").setItems(open.map{it.title}.toTypedArray()){_,i->focus.start(open[i])}.show()
     }
@@ -196,6 +209,6 @@ class MainActivity:Activity(){
         if(request==20){val snapshot=TaskExtras.export(tasks);worker.execute{try{contentResolver.openOutputStream(uri,"wt")?.use{it.write(snapshot.toByteArray(Charsets.UTF_8))}?:error("No stream");runOnUiThread{Toast.makeText(this,"ส่งออกแล้ว",Toast.LENGTH_SHORT).show()}}catch(e:Exception){runOnUiThread{Toast.makeText(this,"ส่งออกไม่สำเร็จ",Toast.LENGTH_SHORT).show()}}}}
         if(request==21)change{val raw=contentResolver.openInputStream(uri)?.use{input->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=input.read(buf);if(n<0)break;out.write(buf,0,n);require(out.size()<=5*1024*1024)};out.toString("UTF-8")}?:error("No stream");val ids=store.importTasks(raw);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}}
     }
-    override fun onResume(){super.onResume();if(::focus.isInitialized)focus.resume()}
+    override fun onResume(){super.onResume();if(::focus.isInitialized)focus.resume();if(loaded)change{}}
     override fun onPause(){if(::focus.isInitialized)focus.pause();super.onPause()}
 }

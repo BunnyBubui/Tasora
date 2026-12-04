@@ -1,4 +1,4 @@
-# Tasora v0.2.0
+# Tasora v0.3.0
 
 Native Kotlin + Java, ColorOS-inspired UI, offline SQLite. Android 8.0+.
 
@@ -11,8 +11,15 @@ Native Kotlin + Java, ColorOS-inspired UI, offline SQLite. Android 8.0+.
 - Undo most recent completion or deletion in current process (deleted tasks restored with new IDs).
 - Drag handle for sibling reordering in unfiltered manual mode for leaf/collapsed tasks; menu still supports moving branches.
 - Home widget displays top three pending tasks; Quick Settings tile opens Tasora.
-- Database v1→v2 migration preserves tasks. No internet permission or permanent background service.
+- Database v1→v2→v3 migration preserves tasks. No internet permission or permanent background service.
 
-Build: JDK 17, Gradle 8.9, Android SDK 35. `gradle :app:assembleDebug :app:lintDebug`. GitHub Actions publishes debug pre-release.
+Build: JDK 17, Gradle 8.9, Android SDK 35. `gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`. GitHub Actions publishes debug pre-release.
 
-Limitations: Focus uses user-exitable Android screen pinning rather than device-owner kiosk mode or accessibility interception. It does not guarantee blocking all apps, and users must explicitly initiate a focus session. Focus countdown/elapsed time is rendered in the foreground; reaching the goal does not automatically unlock a task and no background timer alarm is scheduled. Filtered results are flat. Drag is restricted to same-parent collapsed branches/leaves. No dedicated Live Alerts OEM integration, dependencies, or essential-app allowlist. Exact alarm delivery, real-device ColorOS compatibility and update signing continuity require device testing. JSON backup contains tasks, not focus history/settings.
+Limitations: Focus uses user-exitable Android screen pinning rather than device-owner kiosk mode or accessibility interception. It does not guarantee blocking all apps, and users must explicitly initiate a focus session. Focus countdown/elapsed time is rendered in the foreground; an inexact one-shot goal alarm can notify while the app is closed. Reaching the goal does not automatically unlock the task. Filtered results are flat. Drag is restricted to same-parent collapsed branches/leaves. No dedicated Live Alerts OEM integration or essential-app allowlist. Exact alarm delivery, real-device ColorOS compatibility and update signing continuity require device testing. JSON backup contains tasks, not focus history/settings.
+
+## v0.3 additions
+- Optional single prerequisite per task, selected through the task menu. Completion and Focus are blocked until its entire prerequisite chain is done. Cycles, missing tasks, and recurring prerequisites are rejected. Remove dependent links before deleting a referenced task. Reopening a prerequisite blocks pending dependents; existing completed dependents are not automatically reopened.
+- JSON backups include prerequisite IDs; import remaps links within the imported set. Existing schema-1 backups still work. Undo deletion preserves links to surviving prerequisites; referenced tasks cannot be deleted while external dependents remain.
+- One-shot Focus goal notification via AlarmManager, restored on boot or package update. No persistent service. Android may defer alarms, and notification permission is required.
+- Focus history shows session count and total retained time. Screen pinning remains voluntary and emergency exit is available. All-app enforcement and essential-app allowlist are not implemented; normal Android does not provide a consumer-app kiosk policy without managed-device provisioning.
+- Unit tests cover dependency cycles, blocked chains, missing references and recurring prerequisites.

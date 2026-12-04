@@ -7,6 +7,7 @@ import java.text.DateFormat
 import java.util.Date
 class TaskAdapter(private val toggle:(Task,Boolean)->Unit,private val open:(Task)->Unit,private val add:(Task)->Unit,private val expand:(Task)->Unit,private val menu:(Task)->Unit):RecyclerView.Adapter<TaskAdapter.Holder>(){
     var rows:List<TaskTree.Row> = emptyList();private set
+    var blockedIds:Set<Long> = emptySet()
     var drag:((Holder)->Unit)?=null
     init{setHasStableIds(true)}
     fun move(from:Int,to:Int){val next=rows.toMutableList();next.add(to,next.removeAt(from));rows=next;notifyItemMoved(from,to)}
@@ -18,9 +19,9 @@ class TaskAdapter(private val toggle:(Task,Boolean)->Unit,private val open:(Task
         val row=rows[position];val task=row.task
         h.branch.bind(row);h.title.text=task.title
         h.title.paintFlags=if(task.done)h.title.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG else h.title.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
-        h.detail.text=listOf("P"+task.priority+" · "+task.category,if(task.focusLock)"Focus Lock" else "",if(task.repeat==1)"ทุกวัน" else if(task.repeat==7)"ทุกสัปดาห์" else "",if(!task.done && task.reminder>0 && task.reminder<System.currentTimeMillis())"เกินกำหนด" else "",task.detail,if(task.reminder>0)"◷ "+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(task.reminder)) else "").filter{it.isNotBlank()}.joinToString(" · ")
+        h.detail.text=listOf("P"+task.priority+" · "+task.category,if(task.focusLock)"Focus Lock" else "",if(task.id in blockedIds)"รองานก่อนหน้า" else if(task.prerequisite>0)"เงื่อนไขครบ" else "",if(task.repeat==1)"ทุกวัน" else if(task.repeat==7)"ทุกสัปดาห์" else "",if(!task.done && task.reminder>0 && task.reminder<System.currentTimeMillis())"เกินกำหนด" else "",task.detail,if(task.reminder>0)"◷ "+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(task.reminder)) else "").filter{it.isNotBlank()}.joinToString(" · ")
         h.detail.visibility=if(h.detail.text.isEmpty())View.GONE else View.VISIBLE
-        h.check.setOnCheckedChangeListener(null);h.check.isChecked=task.done;h.check.setOnCheckedChangeListener{_,v->toggle(task,v)}
+        h.check.setOnCheckedChangeListener(null);h.check.isChecked=task.done;h.check.isEnabled=task.done||task.id !in blockedIds;h.check.setOnCheckedChangeListener{_,v->toggle(task,v)}
         h.expand.text=if(task.collapsed)"›" else "⌄";h.expand.visibility=if(row.hasChildren)View.VISIBLE else View.INVISIBLE
         h.expand.setOnClickListener{expand(task)};h.child.setOnClickListener{add(task)};h.body.setOnClickListener{open(task)}
         h.handle.setOnTouchListener{_,event->if(event.actionMasked==MotionEvent.ACTION_DOWN)drag?.invoke(h);true}

@@ -4,9 +4,9 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"tasora.db",null,2) {
+class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"tasora.db",null,3) {
     override fun onCreate(db:SQLiteDatabase) {
-        db.execSQL("CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER NOT NULL DEFAULT 0,title TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '',done INTEGER NOT NULL DEFAULT 0,collapsed INTEGER NOT NULL DEFAULT 0,reminder INTEGER NOT NULL DEFAULT 0,position INTEGER NOT NULL DEFAULT 0,priority INTEGER NOT NULL DEFAULT 2,category TEXT NOT NULL DEFAULT 'อื่นๆ',focus_lock INTEGER NOT NULL DEFAULT 0,repeat_days INTEGER NOT NULL DEFAULT 0,advance_minutes INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER NOT NULL DEFAULT 0,title TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '',done INTEGER NOT NULL DEFAULT 0,collapsed INTEGER NOT NULL DEFAULT 0,reminder INTEGER NOT NULL DEFAULT 0,position INTEGER NOT NULL DEFAULT 0,priority INTEGER NOT NULL DEFAULT 2,category TEXT NOT NULL DEFAULT 'อื่นๆ',focus_lock INTEGER NOT NULL DEFAULT 0,repeat_days INTEGER NOT NULL DEFAULT 0,advance_minutes INTEGER NOT NULL DEFAULT 0,prerequisite INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE INDEX task_parent_position ON tasks(parent,position)")
     }
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
@@ -17,13 +17,14 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
             db.execSQL("ALTER TABLE tasks ADD COLUMN repeat_days INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE tasks ADD COLUMN advance_minutes INTEGER NOT NULL DEFAULT 0")
         }
+        if(oldVersion<3) db.execSQL("ALTER TABLE tasks ADD COLUMN prerequisite INTEGER NOT NULL DEFAULT 0")
     }
-    fun all():List<Task> = readableDatabase.rawQuery("SELECT id,parent,title,detail,done,collapsed,reminder,position,priority,category,focus_lock,repeat_days,advance_minutes FROM tasks ORDER BY parent,position,id",null).use { c ->
-        buildList { while(c.moveToNext()) add(Task(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3),c.getInt(4)!=0,c.getInt(5)!=0,c.getLong(6),c.getInt(7),c.getInt(8),c.getString(9),c.getInt(10)!=0,c.getInt(11),c.getInt(12))) }
+    fun all():List<Task> = readableDatabase.rawQuery("SELECT id,parent,title,detail,done,collapsed,reminder,position,priority,category,focus_lock,repeat_days,advance_minutes,prerequisite FROM tasks ORDER BY parent,position,id",null).use { c ->
+        buildList { while(c.moveToNext()) add(Task(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3),c.getInt(4)!=0,c.getInt(5)!=0,c.getLong(6),c.getInt(7),c.getInt(8),c.getString(9),c.getInt(10)!=0,c.getInt(11),c.getInt(12),c.getLong(13))) }
     }
     fun save(id:Long?, parent:Long,title:String,detail:String,reminder:Long,priority:Int=2,category:String="อื่นๆ",focusLock:Boolean=false,repeat:Int=0,advance:Int=0):Long {
         val v=ContentValues().apply { put("title",title);put("detail",detail);put("reminder",reminder);put("priority",priority);put("category",category);put("focus_lock",if(focusLock)1 else 0);put("repeat_days",repeat);put("advance_minutes",advance) }
-        if(id!=null){ writableDatabase.update("tasks",v,"id=?",arrayOf(id.toString()));return id }
+        if(id!=null){ require(repeat==0 || all().none{it.prerequisite==id}){"Recurring tasks cannot be prerequisites"}; writableDatabase.update("tasks",v,"id=?",arrayOf(id.toString()));return id }
         v.put("parent",parent); v.put("position",nextPosition(parent))
         return writableDatabase.insertOrThrow("tasks",null,v)
     }
@@ -37,7 +38,7 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
         while(todo.isNotEmpty()){val next=todo.removeFirst();if(result.add(next))children[next].orEmpty().forEach{todo.add(it.id)}}
         return result
     }
-    fun delete(ids:Set<Long>) { val db=writableDatabase;db.beginTransaction();try{ids.forEach{db.delete("tasks","id=?",arrayOf(it.toString()))};db.setTransactionSuccessful()}finally{db.endTransaction()} }
+    fun delete(ids:Set<Long>) { require(all().none{it.id !in ids && it.prerequisite in ids}){"Remove dependent links before deleting"}; val db=writableDatabase;db.beginTransaction();try{ids.forEach{db.delete("tasks","id=?",arrayOf(it.toString()))};db.setTransactionSuccessful()}finally{db.endTransaction()} }
     fun move(id:Long,parent:Long) { require(parent !in descendants(id));writableDatabase.update("tasks",ContentValues().apply{put("parent",parent);put("position",nextPosition(parent))},"id=?",arrayOf(id.toString())) }
     fun swap(a:Task,b:Task) {
         if(a.parent!=b.parent)return
@@ -47,6 +48,7 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
 
     fun complete(id:Long, done:Boolean) {
         val t=all().firstOrNull{it.id==id}?:return
+        require(!done || !Dependencies.blocked(all(),t.id)){"Prerequisite is incomplete"}
         if(done && t.repeat>0 && t.reminder>0) {
             val cal=java.util.Calendar.getInstance().apply{timeInMillis=t.reminder}
             val now=System.currentTimeMillis()
@@ -56,6 +58,10 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
     }
     fun restoreCompletion(t:Task) {
         writableDatabase.update("tasks",ContentValues().apply{put("done",if(t.done)1 else 0);put("reminder",t.reminder)},"id=?",arrayOf(t.id.toString()))
+    }
+    fun setPrerequisite(id:Long, prerequisite:Long) {
+        require(Dependencies.canLink(all(),id,prerequisite)){"Invalid prerequisite"}
+        writableDatabase.update("tasks",ContentValues().apply{put("prerequisite",prerequisite)},"id=?",arrayOf(id.toString()))
     }
     fun reorder(parent:Long,ids:List<Long>) {
         val db=writableDatabase;db.beginTransaction()
@@ -83,6 +89,12 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
                     flag(id,"done",o.optBoolean("done"));flag(id,"collapsed",o.optBoolean("collapsed"));ids[o.getLong("id")]=id;iter.remove()
                 }
                 require(pending.size<before){"Invalid task cycle"}
+            }
+            for(o in input){
+                val old=o.optLong("prerequisite")
+                if(old==0L)continue
+                val target=ids[old]?:if(keepExternalParent && old in existing)old else error("Missing prerequisite in backup")
+                setPrerequisite(ids.getValue(o.getLong("id")),target)
             }
             db.setTransactionSuccessful()
         }finally{db.endTransaction()}

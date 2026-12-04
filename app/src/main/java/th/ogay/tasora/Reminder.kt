@@ -38,5 +38,5 @@ class ReminderReceiver:BroadcastReceiver(){
     }
 }
 class BootReceiver:BroadcastReceiver(){
-    override fun onReceive(context:Context,intent:Intent){if(intent.action==Intent.ACTION_BOOT_COMPLETED)TaskStore(context).use{store->store.all().forEach{Reminder.schedule(context,it)}}}
+    override fun onReceive(context:Context,intent:Intent){if(intent.action==Intent.ACTION_BOOT_COMPLETED || intent.action==Intent.ACTION_MY_PACKAGE_REPLACED){TaskStore(context).use{store->store.all().forEach{Reminder.schedule(context,it)}};FocusAlarm.schedule(context)}}
 }
