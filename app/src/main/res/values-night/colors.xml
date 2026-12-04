@@ -1,0 +1,9 @@
+<resources>
+    <color name="surface">#101416</color>
+    <color name="card">#1D2427</color>
+    <color name="ink">#F1F4F5</color>
+    <color name="muted">#A5B3B9</color>
+    <color name="accent">#65D7BB</color>
+    <color name="line">#3F5555</color>
+    <color name="on_accent">#102C25</color>
+</resources>
