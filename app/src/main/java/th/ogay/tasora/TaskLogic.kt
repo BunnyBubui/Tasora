@@ -1,0 +1,112 @@
+package th.ogay.tasora
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+
+/**
+ * Stages for the task page. A direct subtask with no prerequisite among its siblings is stage 1;
+ * one that waits for a stage-n sibling is stage n+1. It uses the existing "งานที่ต้องเสร็จก่อน" link only.
+ */
+object FlowPlan {
+    const val DONE = 0
+    const val ACTIVE = 1
+    const val LOCKED = 2
+
+    class Stage(@JvmField val number: Int, @JvmField val tasks: List<Task>, @JvmField val state: Int)
+
+    @JvmStatic
+    fun children(all: List<Task>, parent: Long): List<Task> =
+        all.filter { it.parent == parent }.sortedWith(compareBy<Task>({ it.position }, { it.id }))
+
+    @JvmStatic
+    fun descendants(all: List<Task>, id: Long): List<Task> {
+        val byParent = all.groupBy { it.parent }
+        val out = ArrayList<Task>()
+        val seen = HashSet<Long>()
+        fun walk(p: Long) {
+            byParent[p].orEmpty().sortedWith(compareBy<Task>({ it.position }, { it.id })).forEach {
+                if (seen.add(it.id)) {
+                    out.add(it)
+                    walk(it.id)
+                }
+            }
+        }
+        walk(id)
+        return out
+    }
+
+    @JvmStatic
+    fun stageOf(siblings: Map<Long, Task>, task: Task): Int {
+        var n = 1
+        var p = task.prerequisite
+        val seen = HashSet<Long>()
+        seen.add(task.id)
+        while (p != 0L && seen.add(p)) {
+            val t = siblings[p] ?: break
+            n++
+            p = t.prerequisite
+        }
+        return n
+    }
+
+    @JvmStatic
+    fun stages(all: List<Task>, parent: Long): List<Stage> {
+        val kids = children(all, parent)
+        if (kids.isEmpty()) return emptyList()
+        val byId = kids.associateBy { it.id }
+        val blocked = Dependencies.blockedIds(all)
+        val grouped = kids.groupBy { stageOf(byId, it) }
+        return grouped.keys.sorted().map { n ->
+            val list = grouped.getValue(n)
+            val state = when {
+                list.all { it.done } -> DONE
+                list.any { !it.done && it.id !in blocked } -> ACTIVE
+                else -> LOCKED
+            }
+            Stage(n, list, state)
+        }
+    }
+
+    /** The first unfinished task in this task's prerequisite chain, for "รอ …". */
+    @JvmStatic
+    fun waitingOn(all: List<Task>, task: Task): Task? {
+        val byId = all.associateBy { it.id }
+        var p = task.prerequisite
+        val seen = HashSet<Long>()
+        var last: Task? = null
+        while (p != 0L && seen.add(p)) {
+            val t = byId[p] ?: return last
+            if (!t.done || t.repeat > 0) return t
+            last = t
+            p = t.prerequisite
+        }
+        return null
+    }
+}
+
+/** Checks and writes shared by the home screen and the task page. */
+object TaskSaving {
+    fun problem(tasks: List<Task>, task: Task?, v: TaskSheet.Values): String? {
+        if (task != null && v.repeat > 0 && tasks.any { it.prerequisite == task.id }) return "งานที่เป็นเงื่อนไขของงานอื่นไม่สามารถทำซ้ำได้"
+        if (v.repeat > 0 && v.reminder == 0L) return "งานทำซ้ำต้องกำหนดเวลา"
+        return null
+    }
+
+    fun askNotifications(a: Activity, v: TaskSheet.Values) {
+        if (v.reminder > System.currentTimeMillis() && Build.VERSION.SDK_INT >= 33 &&
+            a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) a.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+    }
+
+    /** Runs on the worker thread. */
+    fun write(c: Context, store: TaskStore, task: Task?, parent: Long, v: TaskSheet.Values): Long {
+        val id = store.save(task?.id, parent, v.title, v.detail, v.reminder, v.priority, v.category, v.lock, v.repeat, v.advance)
+        store.all().firstOrNull { it.id == id }?.let { Reminder.schedule(c, it) }
+        return id
+    }
+
+    fun categories(tasks: List<Task>): List<String> = (TaskExtras.categories.toList() + tasks.map { it.category }).filter { it.isNotBlank() }.distinct()
+}

@@ -52,9 +52,13 @@ object Motion {
 }
 
 /** Press feedback: the view shrinks under the finger and springs back on release, with a light haptic tap. */
-fun View.pressable(scale: Float = 0.95f) {
+fun View.pressable(scale: Float = 0.95f, before: ((MotionEvent) -> Boolean)? = null) {
     val v = this
     setOnTouchListener { _, e ->
+        if (before?.invoke(e) == true) {
+            v.springBack()
+            return@setOnTouchListener true
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> if (v.isEnabled && !Motion.reduced(v.context)) {
                 v.animate().scaleX(scale).scaleY(scale).setInterpolator(Motion.EASE).setDuration(140).start()
@@ -82,16 +86,23 @@ fun View.pop() {
     animate().scaleX(1f).scaleY(1f).setInterpolator(OvershootInterpolator(3.2f)).setDuration(420).start()
 }
 
-private class ScrubFrame(c: Context) : FrameLayout(c) {
-    var scrub = false
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = scrub
+/** List inside the dropdown. It takes every touch so a press-and-drag moves the highlight frame instead of scrolling. */
+private class ScrubScroll(c: Context) : ScrollView(c) {
+    var onScrub: ((MotionEvent) -> Unit)? = null
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = true
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        onScrub?.invoke(ev)
+        return true
+    }
 }
 
 /**
- * Dropdown card that grows out of the button that opened it (same spring as Lumora's glass menu).
- * Press and drag over the rows to move a highlight, lift to pick. When there are too many rows for the
- * screen it falls back to a plain scrolling list.
- * It is a PopupWindow, so it also works on top of an AlertDialog.
+ * v0.6 dropdown. The card grows from the control that opened it with a soft spring (about 2% overshoot).
+ * It opens below when it fits, above when that fits, and otherwise on the roomier side as a scrolling list.
+ * Press and drag: a framed highlight follows the finger row by row, and the list scrolls by itself when
+ * the finger is near its top or bottom edge. Lift to pick, lift outside the card to cancel.
+ * It is a PopupWindow, so it also shows on top of dialogs and the task sheet.
  */
 class DropMenu {
     class Item(val label: String, val note: String = "", val danger: Boolean = false)
@@ -100,6 +111,7 @@ class DropMenu {
     private var cardView: View? = null
     private var running: Animator? = null
     private var closing = false
+    private var onClosed: (() -> Unit)? = null
 
     val showing: Boolean get() = popup?.isShowing == true
 
@@ -111,198 +123,211 @@ class DropMenu {
         }
     }
 
-    fun show(anchor: View, title: String?, items: List<Item>, selected: Int, pick: (Int) -> Unit) {
+    fun show(
+        anchor: View, title: String?, items: List<Item>, selected: Int,
+        widthDp: Int = 0, alignRight: Boolean? = null, onClose: (() -> Unit)? = null, pick: (Int) -> Unit
+    ) {
         if (!anchor.isAttachedToWindow) return
-        show(anchor, rectOf(anchor), title, items, selected, pick)
+        show(anchor, rectOf(anchor), title, items, selected, widthDp, alignRight, null, onClose, pick)
     }
 
-    /** [host] gives the window to attach to; [rect] (screen pixels) is the area the card grows from. */
-    fun show(host: View, rect: Rect, title: String?, items: List<Item>, selected: Int, pick: (Int) -> Unit) {
+    /**
+     * [host] gives the window to attach to; [rect] (screen pixels) is the area the card grows from.
+     * [centerX] (screen pixels) moves the growth point, for example to a row's ⋯ button.
+     */
+    fun show(
+        host: View, rect: Rect, title: String?, items: List<Item>, selected: Int,
+        widthDp: Int = 0, alignRight: Boolean? = null, centerX: Int? = null, onClose: (() -> Unit)? = null, pick: (Int) -> Unit
+    ) {
         dismiss(false)
         if (items.isEmpty() || !host.isAttachedToWindow || host.windowToken == null) return
         val c = host.context
-        val d = c.resources.displayMetrics.density
-        fun dp(n: Int) = (n * d).roundToInt()
+        fun dp(n: Number) = c.px(n)
         val frame = Rect()
         host.getWindowVisibleDisplayFrame(frame)
         val margin = dp(16)
-        val gap = dp(6)
+        val gap = dp(8)
         val shadow = dp(14)
-        val pad = dp(8)
-        val cardW = min(max(dp(220), rect.width()), min(dp(320), frame.width() - 2 * margin))
+        val rowH = dp(48)
+        val padTop = dp(2)
+        val padBottom = dp(8)
+        val titleH = if (title.isNullOrBlank()) dp(8) else dp(34)
+        val cardW = min(if (widthDp > 0) dp(widthDp) else min(max(dp(220), rect.width()), dp(320)), frame.width() - 2 * margin)
         val ink = c.getColor(R.color.ink)
         val muted = c.getColor(R.color.muted)
         val accent = c.getColor(R.color.accent)
         val danger = c.getColor(R.color.urgent)
-        val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        val card = c.getColor(R.color.card)
+
+        // Placement: below if it fits, else above if it fits, else the roomier side with a scrolling list.
+        val full = titleH + padTop + items.size * rowH + padBottom
+        val below = frame.bottom - margin - (rect.bottom + gap)
+        val above = rect.top - gap - (frame.top + margin)
+        val down: Boolean
+        var cardH = full
+        if (full <= below) down = true
+        else if (full <= above) down = false
+        else {
+            down = below >= above
+            cardH = min(max(max(below, above), dp(220)), frame.height() - 2 * margin)
+        }
+        val scrolls = cardH < full
+        val minY = frame.top + margin
+        val cardY = (if (down) rect.bottom + gap else rect.top - gap - cardH).coerceIn(minY, max(minY, frame.bottom - margin - cardH))
+        val right = alignRight ?: (rect.centerX() > frame.centerX())
+        val minX = frame.left + margin
+        val cardX = (if (right) rect.right - cardW else rect.left).coerceIn(minX, max(minX, frame.right - margin - cardW))
 
         var picked = false
         fun choose(i: Int) {
             if (picked) return
             picked = true
-            pick(i)
             dismiss(true)
+            pick(i)
         }
 
-        val list = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-        val kids = ArrayList<View>()
+        val box = FrameLayout(c).apply {
+            background = rounded(card, c.pxf(24), dp(1), c.getColor(R.color.line))
+            elevation = c.pxf(14)
+            clipToOutline = true
+        }
+        val column = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(column, FrameLayout.LayoutParams(MATCH, MATCH))
         if (!title.isNullOrBlank()) {
-            val heading = TextView(c).apply {
-                text = title
-                textSize = 12f
-                setTextColor(muted)
+            column.addView(c.text(title, 12f, muted).apply {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(14), dp(6), dp(14), dp(4))
-            }
-            list.addView(heading, LinearLayout.LayoutParams(-1, -2))
-            kids.add(heading)
+                setPadding(dp(22), dp(10), dp(22), 0)
+            }, LinearLayout.LayoutParams(MATCH, titleH))
+        } else column.addView(View(c), LinearLayout.LayoutParams(MATCH, titleH))
+
+        val body = FrameLayout(c)
+        column.addView(body, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        val scroller = ScrubScroll(c).apply {
+            isVerticalScrollBarEnabled = scrolls
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
+        body.addView(scroller, FrameLayout.LayoutParams(MATCH, MATCH))
+        val content = FrameLayout(c).apply { setPadding(dp(8), padTop, dp(8), padBottom) }
+        scroller.addView(content, FrameLayout.LayoutParams(MATCH, WRAP))
+        val frameDrawable = rounded(c.getColor(R.color.ripple), c.pxf(16), dp(1.5f), accent)
+        val hi = View(c).apply { background = frameDrawable; alpha = 0f }
+        content.addView(hi, FrameLayout.LayoutParams(MATCH, rowH))
+        val list = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(list, FrameLayout.LayoutParams(MATCH, WRAP))
+
         val rows = items.mapIndexed { i, item ->
-            val row = LinearLayout(c).apply {
+            LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(8), dp(12), dp(8))
-                minimumHeight = dp(52)
+                setPadding(dp(14), 0, dp(12), 0)
                 isClickable = true
                 isFocusable = true
                 contentDescription = if (item.note.isEmpty()) item.label else item.label + ", " + item.note
                 isSelected = i == selected
-                if (i == selected) {
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(18).toFloat()
-                        setColor(c.getColor(R.color.tinted))
-                    }
-                }
-                val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-                texts.addView(TextView(c).apply {
-                    text = item.label
-                    textSize = 16f
-                    setTextColor(if (item.danger) danger else if (i == selected) accent else ink)
-                    if (i == selected) typeface = medium
-                })
-                if (item.note.isNotEmpty()) {
-                    texts.addView(TextView(c).apply {
-                        text = item.note
-                        textSize = 12f
-                        setTextColor(muted)
-                    })
-                }
-                addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-                if (i == selected) {
-                    addView(ImageView(c).apply {
-                        setImageResource(R.drawable.ic_check)
-                        imageTintList = ColorStateList.valueOf(accent)
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }, LinearLayout.LayoutParams(dp(20), dp(20)))
-                }
+                if (i == selected) background = rounded(c.getColor(R.color.tinted), c.pxf(16))
+                addView(c.text(item.label, 16f, if (item.danger) danger else if (i == selected) accent else ink, i == selected).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }, lp(0, WRAP, 1f))
+                if (i == selected) addView(c.icon(R.drawable.ic_check, accent, 20))
                 setOnClickListener { choose(i) }
+                list.addView(this, LinearLayout.LayoutParams(MATCH, rowH))
             }
-            list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
-            kids.add(row)
-            row
         }
 
-        // Lay the list out now so every row has its real height before the card is placed on screen.
-        list.measure(
-            View.MeasureSpec.makeMeasureSpec(cardW - 2 * pad, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        )
-        list.layout(0, 0, list.measuredWidth, list.measuredHeight)
-        val full = list.measuredHeight + 2 * pad
-        val avail = frame.height() - 2 * margin
-        val scrolls = full > avail
-        val cardH = if (scrolls) avail else full
-
-        val below = rect.bottom + gap
-        val fitsBelow = below + cardH <= frame.bottom - margin
-        val fitsAbove = rect.top - gap - cardH >= frame.top + margin
-        val up = !fitsBelow && fitsAbove
-        val minY = frame.top + margin
-        val cardY = (if (up) rect.top - gap - cardH else below).coerceIn(minY, max(minY, frame.bottom - margin - cardH))
-        val minX = frame.left + margin
-        val rightSide = rect.centerX() > frame.centerX()
-        val cardX = (if (rightSide) rect.right - cardW else rect.left).coerceIn(minX, max(minX, frame.right - margin - cardW))
-
-        val box = ScrubFrame(c).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = dp(24).toFloat()
-                setColor(c.getColor(R.color.card))
-                setStroke(dp(1), c.getColor(R.color.line))
-            }
-            setPadding(pad, pad, pad, pad)
-            elevation = 14 * d
-        }
-        val hi = View(c).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(c.getColor(R.color.ripple))
-            }
+        fun fade(top: Boolean) = View(c).apply {
+            background = GradientDrawable(
+                if (top) GradientDrawable.Orientation.TOP_BOTTOM else GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(card, card and 0x00FFFFFF)
+            )
             alpha = 0f
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        if (scrolls) {
-            box.addView(ScrollView(c).apply {
-                isVerticalScrollBarEnabled = false
-                addView(list)
-            }, FrameLayout.LayoutParams(-1, -1))
-        } else {
-            box.addView(hi, FrameLayout.LayoutParams(-1, dp(52)))
-            box.addView(list, FrameLayout.LayoutParams(-1, -2))
-            var current = -1
-            var pressed = -1
-            fun moveHi(i: Int) {
-                if (i != pressed) {
-                    rows.getOrNull(pressed)?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(120)?.start()
-                    rows.getOrNull(i)?.animate()?.scaleX(0.985f)?.scaleY(0.985f)?.setDuration(90)?.start()
-                    pressed = i
-                }
-                hi.animate().cancel()
-                if (i < 0) {
-                    hi.animate().alpha(0f).setDuration(160).start()
-                    return
-                }
-                val r = rows[i]
-                val lp = hi.layoutParams as FrameLayout.LayoutParams
-                if (lp.height != r.height) {
-                    lp.height = r.height
-                    hi.layoutParams = lp
-                }
-                if (hi.alpha < 0.05f) {
-                    hi.translationY = r.top.toFloat()
-                    hi.animate().alpha(1f).setDuration(90).start()
-                } else {
-                    hi.animate().alpha(1f).translationY(r.top.toFloat()).setInterpolator(Motion.EASE).setDuration(140).start()
-                }
+        val fadeTop = fade(true)
+        val fadeBottom = fade(false)
+        body.addView(fadeTop, FrameLayout.LayoutParams(MATCH, dp(28), Gravity.TOP))
+        body.addView(fadeBottom, FrameLayout.LayoutParams(MATCH, dp(28), Gravity.BOTTOM))
+        fun edges() {
+            if (!scrolls) return
+            val atTop = scroller.scrollY <= 1
+            val atBottom = scroller.scrollY + scroller.height >= content.height - 1
+            fadeTop.animate().alpha(if (atTop) 0f else 1f).setDuration(150).start()
+            fadeBottom.animate().alpha(if (atBottom) 0f else 1f).setDuration(150).start()
+        }
+        scroller.setOnScrollChangeListener { _, _, _, _, _ -> edges() }
+
+        // The framed highlight. It starts on the selected row and then follows the finger.
+        var hiIndex = -1
+        fun moveFrame(i: Int) {
+            if (i == hiIndex) return
+            hiIndex = i
+            hi.animate().cancel()
+            if (i < 0) {
+                hi.animate().alpha(0f).setDuration(150).start()
+                return
             }
-            fun rowAt(y: Float): Int {
-                val ly = y - pad
-                if (ly < rows.first().top - dp(4) || ly > rows.last().bottom + dp(24)) return -1
-                val k = rows.indexOfFirst { ly < it.bottom }
-                return if (k < 0) rows.lastIndex else k
-            }
-            // The rows are clickable children and would swallow the touch, so the card takes it and scrubs instead.
-            box.scrub = true
-            box.setOnTouchListener { _, e ->
-                val i = rowAt(e.y)
-                when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        current = i
-                        moveHi(i)
+            frameDrawable.setStroke(dp(1.5f), if (items[i].danger) danger else accent)
+            val y = (i * rowH).toFloat()
+            if (hi.alpha < 0.05f || Motion.reduced(c)) {
+                hi.translationY = y
+                hi.animate().alpha(1f).setDuration(150).start()
+            } else hi.animate().alpha(1f).translationY(y).setInterpolator(Curves.EASE).setDuration(200).start()
+        }
+        moveFrame(selected)
+
+        var scrubbing = false
+        var fx = 0f
+        var fy = 0f
+        fun rowAt(x: Float, y: Float): Int {
+            if (x < -dp(40) || x > scroller.width + dp(40)) return -1
+            val i = ((y + scroller.scrollY - padTop) / rowH).toInt()
+            return i.coerceIn(0, rows.size - 1)
+        }
+        fun track() {
+            val i = rowAt(fx, fy)
+            if (i != hiIndex && i >= 0) Motion.tick(scroller)
+            moveFrame(i)
+        }
+        val edge = c.pxf(44)
+        val autoScroll = object : Runnable {
+            override fun run() {
+                if (!scrubbing) return
+                if (scrolls && rowAt(fx, fy) >= 0) {
+                    val speed = when {
+                        fy < edge -> -min(c.pxf(16), (edge - fy) * 0.35f)
+                        fy > scroller.height - edge -> min(c.pxf(16), (fy - (scroller.height - edge)) * 0.35f)
+                        else -> 0f
                     }
-                    MotionEvent.ACTION_MOVE -> {
-                        if (i != current) {
-                            if (i >= 0) Motion.tick(box)
-                            current = i
-                        }
-                        moveHi(i)
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        moveHi(-1)
-                        if (i >= 0) choose(i)
-                    }
-                    MotionEvent.ACTION_CANCEL -> moveHi(-1)
+                    if (speed != 0f) scroller.scrollBy(0, speed.toInt().let { if (it == 0) (if (speed > 0) 1 else -1) else it })
                 }
-                true
+                track()
+                scroller.postOnAnimation(this)
+            }
+        }
+        scroller.onScrub = { e ->
+            fx = e.x
+            fy = e.y
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    scrubbing = true
+                    hi.animate().scaleX(0.985f).scaleY(0.985f).setDuration(120).start()
+                    hiIndex = -2
+                    track()
+                    scroller.postOnAnimation(autoScroll)
+                }
+                MotionEvent.ACTION_MOVE -> track()
+                MotionEvent.ACTION_UP -> {
+                    scrubbing = false
+                    hi.animate().scaleX(1f).scaleY(1f).setDuration(200).start()
+                    val i = rowAt(fx, fy)
+                    if (i >= 0) choose(i) else moveFrame(selected)
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    scrubbing = false
+                    hi.animate().scaleX(1f).scaleY(1f).setDuration(200).start()
+                    moveFrame(selected)
+                }
             }
         }
 
@@ -334,15 +359,20 @@ class DropMenu {
                 popup = null
                 cardView = null
                 closing = false
+                val cb = onClosed
+                onClosed = null
+                cb?.invoke()
             }
         }
         popup = p
         cardView = box
         closing = false
+        onClosed = onClose
 
-        val pivotX = (rect.centerX() - cardX).coerceIn(0, cardW).toFloat()
-        val pivotY = if (up) cardH.toFloat() else 0f
-        val open = if (Motion.reduced(c)) null else openAnimator(box, kids, pivotX, pivotY, d)
+        val growX = (centerX ?: rect.centerX()) - cardX
+        val pivotX = growX.coerceIn(dp(24), cardW - dp(24)).toFloat()
+        val pivotY = if (down) 0f else cardH.toFloat()
+        val open = if (Motion.reduced(c)) null else openAnimator(box, rows, pivotX, pivotY, c.pxf(6))
         val hl = IntArray(2)
         host.getLocationOnScreen(hl)
         val xoff = (cardX - shadow) - hl[0]
@@ -352,48 +382,45 @@ class DropMenu {
         } catch (_: Exception) {
             popup = null
             cardView = null
+            onClosed = null
             return
         }
         Motion.tick(box, HapticFeedbackConstants.CLOCK_TICK)
+        if (scrolls && selected >= 0) scroller.post {
+            scroller.scrollTo(0, max(0, padTop + selected * rowH - (scroller.height - rowH) / 2))
+            edges()
+        } else scroller.post { edges() }
         running = open
         open?.start()
     }
 
-    private fun openAnimator(card: View, kids: List<View>, pivotX: Float, pivotY: Float, d: Float): Animator {
-        val dur = 520f
-        val s0x = 0.3f
-        val s0y = 0.2f
-        val zeta = 0.68f
-        val w = 17f
-        val lag = 0.025f
-        val lift = 8 * d
+    private fun openAnimator(card: View, rows: List<View>, pivotX: Float, pivotY: Float, lift: Float): Animator {
         card.pivotX = pivotX
         card.pivotY = pivotY
-        card.scaleX = s0x
-        card.scaleY = s0y
+        card.scaleX = 0.82f
+        card.scaleY = 0.6f
         card.alpha = 0f
-        kids.forEach { it.alpha = 0f; it.translationY = lift }
+        rows.forEachIndexed { i, r ->
+            r.alpha = 0f
+            r.translationY = lift
+            r.animate().alpha(1f).translationY(0f).setStartDelay(60L + min(i, 7) * 18L)
+                .setInterpolator(Curves.RISE).setDuration(320).start()
+        }
         return ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = dur.toLong()
+            duration = 500
             interpolator = null
             addUpdateListener {
                 val f = it.animatedFraction
-                val t = f * dur / 1000f
-                val px = Motion.spring(t, zeta, w)
-                val py = Motion.spring(max(0f, t - lag), zeta, w)
-                card.scaleX = s0x + (1 - s0x) * px
-                card.scaleY = s0y + (1 - s0y) * py
-                card.alpha = min(1f, f * 5f)
-                val cc = ((f - 0.3f) / 0.7f).coerceIn(0f, 1f)
-                val ce = 1f - (1f - cc).pow(3)
-                kids.forEach { k -> k.alpha = ce; k.translationY = lift * (1f - ce) }
+                val s = Curves.MENU.getInterpolation(f)
+                card.scaleX = 0.82f + 0.18f * s
+                card.scaleY = 0.6f + 0.4f * s
+                card.alpha = min(1f, f * 500f / 120f)
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     card.scaleX = 1f
                     card.scaleY = 1f
                     card.alpha = 1f
-                    kids.forEach { k -> k.alpha = 1f; k.translationY = 0f }
                 }
             })
         }
@@ -409,39 +436,27 @@ class DropMenu {
         if (closing) return
         closing = true
         running?.cancel()
-        val s0x = v.scaleX
-        val s0y = v.scaleY
-        val a = ValueAnimator.ofFloat(0f, 1f)
-        a.duration = 220
-        a.interpolator = Motion.EASE
-        a.addUpdateListener {
-            val f = it.animatedValue as Float
-            val e = f * f
-            v.scaleX = s0x + (0.3f - s0x) * e
-            v.scaleY = s0y + (0.2f - s0y) * e
-            v.alpha = 1f - f
-        }
-        a.addListener(object : AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: Animator) {
-                finish(p)
-            }
-        })
-        running = a
-        a.start()
+        v.animate().scaleX(0.94f).scaleY(0.94f).alpha(0f).setInterpolator(Curves.OUT).setDuration(180)
+            .withEndAction { finish(p) }.start()
     }
 
     private fun finish(p: PopupWindow) {
         if (popup === p) {
             val a = running
             running = null
-            popup = null
-            cardView = null
-            closing = false
             a?.cancel()
         }
         try {
             if (p.isShowing) p.dismiss()
         } catch (_: Exception) {
+        }
+        if (popup === p) {
+            popup = null
+            cardView = null
+            closing = false
+            val cb = onClosed
+            onClosed = null
+            cb?.invoke()
         }
     }
 }

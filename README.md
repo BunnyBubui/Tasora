@@ -1,4 +1,4 @@
-# Tasora v0.5.0
+# Tasora v0.6.0
 
 Native Kotlin + Java, ColorOS-inspired UI, offline SQLite. Android 8.0+.
 
@@ -42,3 +42,11 @@ Limitations: Focus uses user-exitable Android screen pinning rather than device-
 - System dialogs keep their native content but use a rounded 28dp window and a spring entrance. Motion is skipped when system animations are off. Haptics follow the system touch-feedback setting.
 - Palette adjusted: neutral grey surface, white cards, blue accent (#1F56D6 light, #7FA8FF dark). No proprietary OPPO framework, fonts or assets are bundled; Tasora still uses the system font.
 - No change to the database, JSON backup, Focus Lock or reminders. Device checks are in docs/v0.5-ui-device-test.md.
+
+
+## v0.6: add-task sheet, subtasks in cards, task stage page
+- Adding or editing a task opens a sheet from the bottom instead of a dialog. It stops at half screen, full screen or closed; drag the handle or the header, or swipe up on the add button to open it full. Reminder times are chips ("ไม่ตั้ง" clears the reminder), priority is a P0–P4 control, and category, repeat, advance reminder and Focus Lock sit in one grouped list. Save stays at the top right.
+- The home list shows one card per top-level task with its subtasks inside, so cards keep their width. There are no tree lines: level 1 is indented, level 2 sits on a soft block, and deeper levels show a count chip that opens the task page. "แสดงงานย่อย" sets how many levels open by default; each card and each subtask chip can still be folded on its own. Reordering is in the task menu (ย้ายขึ้น/ย้ายลง); the drag handle is gone.
+- The flow icon on a card opens the task page: overall progress, then the direct subtasks as stages ordered by "งานที่ต้องเสร็จก่อน". Each stage shows whether it is done, can be worked on now, or is still waiting; waiting tasks show a lock and what they wait for. Finishing a task that others wait for unlocks them with a message.
+- Dropdowns open below or above depending on space, scroll when they do not fit, and show a frame that follows the finger; dragging near the list edge scrolls it.
+- No database change. Device checks are in docs/v0.6-ui-device-test.md.

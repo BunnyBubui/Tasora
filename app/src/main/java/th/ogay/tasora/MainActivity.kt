@@ -16,7 +16,7 @@ import java.util.concurrent.Executors
 
 class MainActivity:Activity(){
     private lateinit var store:TaskStore
-    private lateinit var adapter:TaskAdapter
+    private lateinit var adapter:TaskCards
     private val worker=Executors.newSingleThreadExecutor()
     private var tasks:List<Task> = emptyList()
     private var filter=0
@@ -27,8 +27,10 @@ class MainActivity:Activity(){
     private var undo:(()->Unit)?=null
     private lateinit var focus:FocusSession
     private var loaded=false
-    private var dragParent:Long?=null
-    private var dragIds:MutableList<Long>?=null
+    private var sheet:TaskSheet?=null
+    private var level=1
+    private val overrides=HashMap<Long,Boolean>()
+    private var levels:Segmented?=null
     private val prefs by lazy{getSharedPreferences("settings",MODE_PRIVATE)}
     private val drop=DropMenu()
     override fun onCreate(state:Bundle?){
@@ -51,48 +53,51 @@ class MainActivity:Activity(){
         findViewById<View>(R.id.tools).setOnClickListener{tools()}
         findViewById<View>(R.id.focus_launch).setOnClickListener{if(focus.taskId>0)focus.controls() else chooseFocus()}
         findViewById<View>(R.id.today).setOnClickListener{dailyOverview()}
-        listOf(R.id.tools,R.id.today,R.id.focus_launch,R.id.filter,R.id.add,R.id.focus_status).forEach{findViewById<View>(it).pressable()}
+        listOf(R.id.tools,R.id.today,R.id.focus_launch,R.id.filter,R.id.focus_status).forEach{findViewById<View>(it).pressable()}
+        level=prefs.getInt("subLevel",1).coerceIn(0,2)
+        prefs.getString("fold","").orEmpty().split(';').forEach{part->val bits=part.split(':');if(bits.size==2)bits[0].toLongOrNull()?.let{overrides[it]=bits[1]=="1"}}
+        levels=Segmented(this,listOf("ไม่แสดง","1 ชั้น","2 ชั้น"),level,36,18,13f){i->level=i;overrides.clear();saveFolds();renderAnimated()}
+        findViewById<FrameLayout>(R.id.levels).addView(levels,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
         findViewById<EditText>(R.id.search).addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit;override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s.toString();if(::adapter.isInitialized&&loaded)render()};override fun afterTextChanged(s:Editable?)=Unit})
-        adapter=TaskAdapter({t,v->toggle(t,v)},{edit(it,it.parent)},{edit(null,it.id)},{t->change{store.flag(t.id,"collapsed",!t.collapsed)}},{t,v->menu(t,v)})
+        adapter=TaskCards({t,v->toggle(t,v)},{edit(it,it.parent)},{t,v->menu(t,v)},{t->startActivity(Intent(this,TaskFlowActivity::class.java).putExtra("id",t.id))},{t,open->fold(t,open)})
         val list=findViewById<RecyclerView>(R.id.tasks)
         list.layoutManager=LinearLayoutManager(this);list.adapter=adapter;list.itemAnimator=null
-        val helper=ItemTouchHelper(object:ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN,ItemTouchHelper.LEFT){
-            override fun isLongPressDragEnabled()=false
-            override fun getMovementFlags(rv:RecyclerView,h:RecyclerView.ViewHolder):Int {
-                val row=adapter.rows.getOrNull(h.bindingAdapterPosition)?:return 0
-                val canDrag=filter==0 && query.isBlank() && category.isBlank() && !prioritySort && (!row.hasChildren||row.task.collapsed)
-                return makeMovementFlags(if(canDrag)ItemTouchHelper.UP or ItemTouchHelper.DOWN else 0,ItemTouchHelper.LEFT)
-            }
-            override fun onMove(rv:RecyclerView,a:RecyclerView.ViewHolder,b:RecyclerView.ViewHolder):Boolean {
-                val from=a.bindingAdapterPosition;val to=b.bindingAdapterPosition
-                val x=adapter.rows.getOrNull(from)?:return false;val y=adapter.rows.getOrNull(to)?:return false
-                if(x.task.parent!=y.task.parent || (y.hasChildren&&!y.task.collapsed))return false
-                if(dragIds==null){dragParent=x.task.parent;dragIds=tasks.filter{it.parent==x.task.parent}.sortedBy{it.position}.map{it.id}.toMutableList()}
-                val ids=dragIds?:return false;val i=ids.indexOf(x.task.id);val j=ids.indexOf(y.task.id);if(i<0||j<0)return false
-                ids.removeAt(i);ids.add(j,x.task.id);adapter.move(from,to);return true
-            }
-            override fun clearView(rv:RecyclerView,h:RecyclerView.ViewHolder){
-                super.clearView(rv,h);val ids=dragIds?.toList();val parent=dragParent;dragIds=null;dragParent=null
-                if(ids!=null&&parent!=null)change{store.reorder(parent,ids)}
-            }
-            override fun onSwiped(h:RecyclerView.ViewHolder,direction:Int){val p=h.bindingAdapterPosition;if(p in adapter.rows.indices){val task=adapter.rows[p].task;val at=IntArray(2);list.getLocationOnScreen(at);val rect=Rect(at[0],at[1]+h.itemView.top,at[0]+list.width,at[1]+h.itemView.bottom);adapter.notifyItemChanged(p);menu(task,list,rect)}else render()}
-        })
-        helper.attachToRecyclerView(list)
-        adapter.drag={helper.startDrag(it)}
-        findViewById<View>(R.id.add).setOnClickListener{edit(null,0)}
+        // Swipe a card left to open its menu (the old drag handle is gone; ย้ายขึ้น/ย้ายลง in the menu reorder).
+        ItemTouchHelper(object:ItemTouchHelper.SimpleCallback(0,ItemTouchHelper.LEFT){
+            override fun onMove(rv:RecyclerView,a:RecyclerView.ViewHolder,b:RecyclerView.ViewHolder)=false
+            override fun onSwiped(h:RecyclerView.ViewHolder,direction:Int){val p=h.bindingAdapterPosition;if(p in adapter.cards.indices){val task=adapter.cards[p].task;val at=IntArray(2);list.getLocationOnScreen(at);val rect=Rect(at[0],at[1]+h.itemView.top,at[0]+list.width,at[1]+h.itemView.bottom);adapter.notifyItemChanged(p);menu(task,list,rect)}else render()}
+        }).attachToRecyclerView(list)
+        // Tap: half-height sheet. Swipe up on the button: full height.
+        val add=findViewById<View>(R.id.add)
+        var addStart=-1f;var swiped=false
+        add.pressable(0.97f){e->when(e.actionMasked){
+            MotionEvent.ACTION_DOWN->{addStart=e.rawY;swiped=false;false}
+            MotionEvent.ACTION_MOVE->{if(!swiped&&addStart>=0&&addStart-e.rawY>dp(24)){swiped=true;add.isPressed=false;openSheet(null,0,true)};swiped}
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{addStart=-1f;val was=swiped;swiped=false;was}
+            else->swiped
+        }}
+        add.setOnClickListener{openSheet(null,0,false)}
         findViewById<View>(R.id.filter).setOnClickListener{v->drop.show(v,"แสดงงาน",filters.map{DropMenu.Item(it)},filter){i->filter=i;prefs.edit().putInt("filter",i).apply();renderAnimated()}}
         adapter.animateNext=true;list.postDelayed({adapter.animateNext=false},900)
         change{}
     }
     private fun change(action:()->Unit){worker.execute{try{action();val next=store.all();try{TaskWidget.refresh(this,next)}catch(_:Exception){};runOnUiThread{if(!isDestroyed){tasks=next;loaded=true;render()}}}catch(e:Exception){runOnUiThread{if(!isDestroyed)Toast.makeText(this,"บันทึกไม่สำเร็จ",Toast.LENGTH_SHORT).show()}}}}
     private fun render(){
-        val base=TaskTree.flatten(tasks,filter,prioritySort)
-        val rows=if(query.isBlank()&&category.isBlank())base else {
+        val flat=filter!=0||query.isNotBlank()||category.isNotBlank()
+        val cards=if(!flat){
+            val order=if(prioritySort)compareBy<Task>({it.priority},{it.position},{it.id}) else compareBy<Task>({it.position},{it.id})
+            tasks.filter{it.parent==0L}.sortedWith(order).map{TaskCards.Card(it,true)}
+        }else{
             val matched=tasks.filter{t->(query.isBlank()||t.title.contains(query,true)||t.detail.contains(query,true))&&(category.isBlank()||t.category==category)}
-            TaskTree.flatten(matched,if(filter==0)1 else filter,prioritySort).let{list->if(filter==0) list+TaskTree.flatten(matched,2,prioritySort) else list}
+            val rows=TaskTree.flatten(matched,if(filter==0)1 else filter,prioritySort).let{list->if(filter==0) list+TaskTree.flatten(matched,2,prioritySort) else list}
+            rows.map{it.task}.distinctBy{it.id}.map{TaskCards.Card(it,false)}
         }
+        findViewById<View>(R.id.levels_row).visibility=if(flat)View.GONE else View.VISIBLE
         adapter.blockedIds=Dependencies.blockedIds(tasks)
-        adapter.submit(rows)
+        adapter.level=level
+        adapter.overrides=HashMap(overrides)
+        adapter.submit(cards,tasks)
+        val rows=cards
         findViewById<View>(R.id.empty).visibility=if(rows.isEmpty())View.VISIBLE else View.GONE
         val done=tasks.count{it.done};findViewById<TextView>(R.id.summary).text="เสร็จแล้ว "+done+" / "+tasks.size+" งาน"
         findViewById<ProgressBar>(R.id.progress).setProgress(if(tasks.isEmpty())0 else done*100/tasks.size,!Motion.reduced(this))
@@ -103,54 +108,36 @@ class MainActivity:Activity(){
     }
     private fun renderAnimated(){val list=findViewById<RecyclerView>(R.id.tasks);adapter.animateNext=true;render();list.postDelayed({adapter.animateNext=false},700)}
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
-    private fun edit(task:Task?,parent:Long){
-        var reminder=task?.reminder?:0L
-        val priority=DropField(this,drop,"ความสำคัญ",listOf("P0 ด่วนที่สุด","P1 สูง","P2 ปกติ","P3 ต่ำ","P4 ภายหลัง"),task?.priority?:2)
-        val categoryEdit=AutoCompleteTextView(this).apply{hint="หมวดหมู่ (พิมพ์เองได้)";setSingleLine();setAdapter(ArrayAdapter(this@MainActivity,android.R.layout.simple_dropdown_item_1line,(TaskExtras.categories.toList()+tasks.map{it.category}).distinct()));threshold=0;setText(task?.category?:"อื่นๆ");setOnFocusChangeListener{_,has->if(has)showDropDown()}}
-        val lock=Switch(this).apply{text="ล็อกแอปเมื่อเริ่ม Focus";isChecked=task?.focusLock?:false;minHeight=dp(56)}
-        val repeat=DropField(this,drop,"การทำซ้ำ",listOf("ไม่ทำซ้ำ","ทุกวัน","ทุกสัปดาห์"),if(task?.repeat==1)1 else if(task?.repeat==7)2 else 0)
-        val advance=DropField(this,drop,"การเตือนล่วงหน้า",listOf("เตือนเมื่อถึงเวลาเท่านั้น","เตือนล่วงหน้า 15 นาที","เตือนล่วงหน้า 1 ชั่วโมง","เตือนล่วงหน้า 1 วัน"),listOf(0,15,60,1440).indexOf(task?.advance?:0).coerceAtLeast(0))
-        val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(4),dp(24),0)}
-        val title=EditText(this).apply{hint="ชื่องาน";setSingleLine();setText(task?.title.orEmpty())}
-        val detail=EditText(this).apply{hint="รายละเอียด";minLines=3;gravity=Gravity.TOP;setText(task?.detail.orEmpty())}
-        val time=Button(this)
-        fun updateTime(){time.text=if(reminder==0L)"ตั้งการแจ้งเตือน" else DateFormat.getDateTimeInstance().format(Date(reminder))}
-        updateTime()
-        time.setOnClickListener{
-            val cal=Calendar.getInstance().apply{timeInMillis=if(reminder>System.currentTimeMillis())reminder else System.currentTimeMillis()+3600000}
-            DatePickerDialog(this,{_,y,m,d->
-                TimePickerDialog(this,{_,h,min->
-                    cal.set(y,m,d,h,min,0);cal.set(Calendar.MILLISECOND,0)
-                    if(cal.timeInMillis<=System.currentTimeMillis())Toast.makeText(this,"เลือกเวลาในอนาคต",Toast.LENGTH_SHORT).show() else {reminder=cal.timeInMillis;updateTime()}
-                },cal.get(Calendar.HOUR_OF_DAY),cal.get(Calendar.MINUTE),true).show()
-            },cal.get(Calendar.YEAR),cal.get(Calendar.MONTH),cal.get(Calendar.DAY_OF_MONTH)).apply{datePicker.minDate=System.currentTimeMillis()}.show()
-        }
-        val clear=Button(this).apply{text="ลบการแจ้งเตือน";setOnClickListener{reminder=0;updateTime()}}
-        val quick=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-        listOf("อีก 1 ชม." to 0,"พรุ่งนี้ 09:00" to 1).forEach{(name,day)->quick.addView(Button(this).apply{text=name;setOnClickListener{
-            val cal=Calendar.getInstance()
-            if(day==0)cal.add(Calendar.HOUR_OF_DAY,1) else {cal.add(Calendar.DAY_OF_YEAR,1);cal.set(Calendar.HOUR_OF_DAY,9);cal.set(Calendar.MINUTE,0)}
-            cal.set(Calendar.SECOND,0);cal.set(Calendar.MILLISECOND,0);reminder=cal.timeInMillis;updateTime()
-        }},LinearLayout.LayoutParams(0,dp(48),1f))}
-        fun heading(text:String){layout.addView(TextView(this).apply{this.text=text;setTextColor(getColor(R.color.muted));textSize=13f;setPadding(dp(4),dp(18),0,dp(6))})}
-        fun field(view:View){view.setBackgroundResource(R.drawable.field_bg);view.setPadding(dp(16),dp(10),dp(16),dp(10));view.minimumHeight=dp(52);layout.addView(view)}
-        heading("รายละเอียดงาน");field(title);layout.addView(View(this),LinearLayout.LayoutParams(1,dp(8)));field(detail)
-        heading("ความสำคัญ");field(priority);heading("หมวดหมู่");field(categoryEdit)
-        heading("Focus");layout.addView(lock)
-        heading("การแจ้งเตือน");field(repeat);layout.addView(View(this),LinearLayout.LayoutParams(1,dp(8)));field(advance)
-        layout.addView(quick);layout.addView(time);layout.addView(clear)
-        val scroll=ScrollView(this).apply{isFillViewport=true;addView(layout)}
-        val dialog=AlertDialog.Builder(this).setTitle(if(task!=null)"แก้ไขงาน" else if(parent==0L)"งานใหม่" else "งานย่อยใหม่").setView(scroll).setNegativeButton("ยกเลิก",null).setPositiveButton("บันทึก",null).create()
-        dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-            val name=title.text.toString().trim();if(name.isEmpty()){title.error="กรอกชื่องาน";return@setOnClickListener}
-            val desc=detail.text.toString().trim();val whenAt=reminder
-            val pr=priority.selected;val cat=categoryEdit.text.toString().trim().ifBlank{"อื่นๆ"}.take(80);val locked=lock.isChecked;val recurrence=listOf(0,1,7)[repeat.selected];val early=listOf(0,15,60,1440)[advance.selected]
-            if(task!=null&&recurrence>0&&tasks.any{it.prerequisite==task.id}){Toast.makeText(this,"งานที่เป็นเงื่อนไขของงานอื่นไม่สามารถทำซ้ำได้",Toast.LENGTH_LONG).show();return@setOnClickListener}
-            if(recurrence>0&&whenAt==0L){Toast.makeText(this,"งานทำซ้ำต้องกำหนดเวลา",Toast.LENGTH_SHORT).show();return@setOnClickListener}
-            if(whenAt>System.currentTimeMillis()&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)
-            change{val id=store.save(task?.id,parent,name,desc,whenAt,pr,cat,locked,recurrence,early);if(task==null&&parent!=0L)store.flag(parent,"collapsed",false);store.all().firstOrNull{it.id==id}?.let{Reminder.schedule(this,it)}};dialog.dismiss()
-        }}
-        dialog.show()
+    private fun edit(task:Task?,parent:Long)=openSheet(task,parent,task!=null)
+    private fun openSheet(task:Task?,parent:Long,full:Boolean){
+        if(sheet?.isOpen==true)return
+        drop.dismiss(false)
+        sheet=TaskSheet(this,drop,task,parent,TaskSaving.categories(tasks),full,{v->
+            TaskSaving.problem(tasks,task,v)?:run{
+                TaskSaving.askNotifications(this,v)
+                if(task==null&&parent!=0L){overrides[parent]=true;saveFolds()}
+                change{TaskSaving.write(this,store,task,parent,v)}
+                if(task==null)Toaster.show(this,"เพิ่ม \""+v.title+"\" แล้ว")
+                null
+            }
+        },{sheet=null}).also{it.open()}
+    }
+    private fun fold(t:Task,open:Boolean){
+        overrides[t.id]=open;saveFolds()
+        adapter.lastFolded=t.id;render()
+        findViewById<View>(R.id.tasks).post{adapter.lastFolded=0L}
+    }
+    private fun saveFolds(){
+        val alive=tasks.map{it.id}.toSet()
+        if(loaded)overrides.keys.retainAll(alive)
+        prefs.edit().putInt("subLevel",level).putString("fold",overrides.entries.joinToString(";"){it.key.toString()+":"+(if(it.value)"1" else "0")}).apply()
+    }
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed(){
+        if(sheet?.back()==true)return
+        if(drop.showing){drop.dismiss(true);return}
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
     }
     private fun menu(task:Task,anchor:View,rect:Rect?=null){
         val options=arrayOf("แก้ไข","เพิ่มงานย่อย","ย้ายขึ้น","ย้ายลง","ย้ายไปยังงานอื่น","เริ่ม Focus","งานที่ต้องเสร็จก่อน","ลบงาน")
@@ -178,7 +165,7 @@ class MainActivity:Activity(){
         do{val before=blocked.size;tasks.filter{it.parent in blocked}.forEach{blocked.add(it.id)}}while(blocked.size!=before)
         val candidates=tasks.filter{it.id !in blocked}
         val names=(listOf("งานหลัก (ไม่มีงานแม่)")+candidates.map{it.title}).toTypedArray()
-        AlertDialog.Builder(this).setTitle("ย้ายงานไปที่").setItems(names){_,i->val parent=if(i==0)0L else candidates[i-1].id;change{store.move(task.id,parent);if(parent!=0L)store.flag(parent,"collapsed",false)}}.show()
+        AlertDialog.Builder(this).setTitle("ย้ายงานไปที่").setItems(names){_,i->val parent=if(i==0)0L else candidates[i-1].id;if(parent!=0L){overrides[parent]=true;saveFolds()};change{store.move(task.id,parent)}}.show()
     }
     override fun onDestroy(){focus.dispose();worker.execute{store.close()};worker.shutdown();super.onDestroy()}
 

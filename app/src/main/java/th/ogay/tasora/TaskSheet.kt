@@ -1,0 +1,656 @@
+package th.ogay.tasora
+
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.util.Calendar
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * v0.6 add/edit sheet. It replaces the old AlertDialog form.
+ * It stops at three heights: full screen, half screen and closed. Letting go picks the nearest one,
+ * counting the finger's speed. Above full it resists (a third of the finger's travel).
+ * Half screen shows the title, the reminder chips and the priority; the rest is one swipe up.
+ * When full, the body scrolls; dragging down from the top of the body moves the sheet again.
+ */
+class TaskSheet(
+    private val act: Activity,
+    private val drop: DropMenu,
+    private val task: Task?,
+    parent: Long,
+    private val categories: List<String>,
+    private val startFull: Boolean,
+    private val onSave: (Values) -> String?,
+    private val onClosed: () -> Unit = {}
+) {
+    class Values(
+        val title: String, val detail: String, val reminder: Long, val priority: Int,
+        val category: String, val lock: Boolean, val repeat: Int, val advance: Int
+    )
+
+    private enum class Snap { FULL, HALF, CLOSED }
+
+    private val content = act.findViewById<ViewGroup>(android.R.id.content)
+    private val layer = FrameLayout(act)
+    private val dim = View(act)
+    private val sheet = SheetFrame()
+    private val grab = LinearLayout(act)
+    private val handle = View(act)
+    private val divider = View(act)
+    private val body = ScrollView(act)
+    private val form = LinearLayout(act)
+    private val titleField = EditText(act)
+    private val errorText = act.text("กรอกชื่องานก่อนบันทึก", 13f, act.getColor(R.color.urgent))
+    private val whenText = act.text("", 13f, act.getColor(R.color.muted))
+    private val chips = ArrayList<TextView>()
+    private val prioName = act.text("", 13f, act.getColor(R.color.ink))
+    private val hint = LinearLayout(act)
+    private val detailField = EditText(act)
+    private lateinit var lockSwitch: ToggleSwitch
+
+    private var snap = Snap.CLOSED
+    private var anim: ValueAnimator? = null
+    private var topInset = 0
+    private var navBottom = 0
+    private var imeExtra = 0
+
+    private var reminder = task?.reminder ?: 0L
+    private var whenIndex = if (reminder > 0) 4 else 0
+    private var priority = task?.priority ?: 2
+    private var category = task?.category ?: "อื่นๆ"
+    private var repeatIndex = if (task?.repeat == 1) 1 else if (task?.repeat == 7) 2 else 0
+    private var advanceIndex = listOf(0, 15, 60, 1440).indexOf(task?.advance ?: 0).coerceAtLeast(0)
+    private var lock = task?.focusLock ?: false
+
+    private val names = listOf("P0 ด่วนที่สุด", "P1 สูง", "P2 ปกติ", "P3 ต่ำ", "P4 ภายหลัง")
+    private val repeats = listOf("ไม่ทำซ้ำ", "ทุกวัน", "ทุกสัปดาห์")
+    private val advances = listOf("เมื่อถึงเวลา", "ก่อน 15 นาที", "ก่อน 1 ชั่วโมง", "ก่อน 1 วัน")
+    private val heading = if (task != null) "แก้ไขงาน" else if (parent != 0L) "งานย่อยใหม่" else "งานใหม่"
+
+    val isOpen: Boolean get() = layer.parent != null && snap != Snap.CLOSED
+
+    private fun dp(n: Number) = act.px(n)
+
+    fun open() {
+        if (content == null) return
+        build()
+        content.addView(layer, FrameLayout.LayoutParams(MATCH, MATCH))
+        layer.setOnApplyWindowInsetsListener { _, ins -> readInsets(ins); relayout(); ins }
+        layer.requestApplyInsets()
+        sheet.translationY = 100000f
+        dim.alpha = 0f
+        layer.post {
+            relayout()
+            sheet.translationY = layer.height.toFloat()
+            settle(if (startFull) Snap.FULL else Snap.HALF)
+        }
+    }
+
+    /** Back closes a dropdown first, then the sheet. */
+    fun back(): Boolean {
+        if (!isOpen) return false
+        if (drop.showing) drop.dismiss(true) else close()
+        return true
+    }
+
+    fun close() {
+        hideKeyboard()
+        settle(Snap.CLOSED)
+    }
+
+    // ---------------------------------------------------------------- positions and motion
+
+    private fun yOf(s: Snap): Float {
+        val h = layer.height.toFloat()
+        val full = (topInset + dp(12)).toFloat()
+        return when (s) {
+            Snap.FULL -> full
+            Snap.HALF -> max(full, h - dp(440) - imeExtra)
+            Snap.CLOSED -> h
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readInsets(ins: WindowInsets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            topInset = ins.getInsets(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
+            navBottom = ins.getInsets(WindowInsets.Type.navigationBars()).bottom
+            imeExtra = max(0, ins.getInsets(WindowInsets.Type.ime()).bottom - navBottom)
+        } else {
+            topInset = ins.systemWindowInsetTop
+            navBottom = ins.stableInsetBottom
+            imeExtra = max(0, ins.systemWindowInsetBottom - navBottom)
+        }
+    }
+
+    private fun relayout() {
+        val h = layer.height
+        if (h == 0) return
+        val want = (h - yOf(Snap.FULL)).toInt()
+        val p = sheet.layoutParams as FrameLayout.LayoutParams
+        if (p.height != want) {
+            p.height = want
+            sheet.layoutParams = p
+        }
+        form.setPadding(dp(20), dp(12), dp(20), dp(40) + navBottom + imeExtra)
+        if (anim == null && !sheet.dragging && snap != Snap.CLOSED) {
+            sheet.translationY = yOf(snap)
+            updateDim()
+        }
+    }
+
+    private fun updateDim() {
+        val h = layer.height.toFloat()
+        dim.alpha = clampF((h - sheet.translationY) / dp(440), 0f, 1f)
+    }
+
+    private fun settle(to: Snap) {
+        snap = to
+        anim?.cancel()
+        hint.visibility = if (to == Snap.FULL) View.GONE else View.VISIBLE
+        if (to != Snap.FULL) body.scrollTo(0, 0)
+        divider.alpha = if (to == Snap.FULL && body.scrollY > dp(4)) 1f else 0f
+        dim.isClickable = to != Snap.CLOSED
+        val from = sheet.translationY
+        val target = yOf(to)
+        val finish = {
+            anim = null
+            sheet.translationY = target
+            updateDim()
+            if (to == Snap.CLOSED) remove()
+        }
+        if (Motion.reduced(act) || layer.height == 0) {
+            finish()
+            return
+        }
+        anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 550
+            interpolator = Curves.SHEET
+            addUpdateListener {
+                sheet.translationY = from + (target - from) * (it.animatedValue as Float)
+                updateDim()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: android.animation.Animator) { if (!cancelled) finish() }
+            })
+            start()
+        }
+    }
+
+    private fun remove() {
+        drop.dismiss(false)
+        if (layer.parent != null) {
+            content?.removeView(layer)
+            onClosed()
+        }
+    }
+
+    private fun hideKeyboard() {
+        val f = act.currentFocus ?: return
+        f.clearFocus()
+        (act.getSystemService(Activity.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(f.windowToken, 0)
+    }
+
+    /** The sheet itself: it decides when a vertical drag belongs to it rather than to its children. */
+    private inner class SheetFrame : LinearLayout(act) {
+        private val slop = ViewConfiguration.get(act).scaledTouchSlop
+        private var downX = 0f
+        private var downY = 0f
+        private var startY = 0f
+        private var tracking = false
+        private var inGrab = false
+        private var vt: VelocityTracker? = null
+        var dragging = false
+            private set
+
+        private fun record(e: MotionEvent) {
+            val copy = MotionEvent.obtain(e)
+            copy.offsetLocation(0f, translationY)
+            vt?.addMovement(copy)
+            copy.recycle()
+        }
+
+        private fun begin(e: MotionEvent) {
+            if (anim != null) {
+                anim?.cancel()
+                anim = null
+            }
+            downX = e.rawX
+            downY = e.rawY
+            startY = translationY
+            dragging = false
+            tracking = true
+            inGrab = e.y < grab.bottom
+            vt?.recycle()
+            vt = VelocityTracker.obtain()
+            record(e)
+        }
+
+        private fun shouldStart(e: MotionEvent): Boolean {
+            if (dragging) return true
+            val dy = e.rawY - downY
+            val dx = e.rawX - downX
+            if (abs(dy) <= slop || abs(dy) <= abs(dx)) return false
+            val allowed = inGrab || snap != Snap.FULL || (dy > 0 && !body.canScrollVertically(-1))
+            if (!allowed) {
+                tracking = false
+                return false
+            }
+            dragging = true
+            hideKeyboard()
+            if (!Motion.reduced(act)) handle.animate().scaleX(1.4f).setDuration(200).setInterpolator(Curves.EASE).start()
+            return true
+        }
+
+        private fun drag(e: MotionEvent) {
+            val full = yOf(Snap.FULL)
+            val raw = startY + (e.rawY - downY)
+            translationY = if (raw < full) full - (full - raw) / 3f else raw
+            updateDim()
+        }
+
+        private fun release() {
+            val t = vt
+            t?.computeCurrentVelocity(1000)
+            val v = t?.yVelocity ?: 0f
+            val aim = translationY + v * 0.22f
+            val best = Snap.values().minByOrNull { abs(yOf(it) - aim) } ?: Snap.HALF
+            handle.animate().scaleX(1f).setDuration(200).setInterpolator(Curves.EASE).start()
+            if (best == Snap.CLOSED) hideKeyboard()
+            settle(best)
+        }
+
+        private fun reset() {
+            tracking = false
+            dragging = false
+            vt?.recycle()
+            vt = null
+        }
+
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    begin(e)
+                    return false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!tracking) return false
+                    record(e)
+                    return shouldStart(e)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (!dragging) reset()
+            }
+            return dragging
+        }
+
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> begin(e)
+                MotionEvent.ACTION_MOVE -> {
+                    if (!tracking) return true
+                    record(e)
+                    if (shouldStart(e)) drag(e)
+                }
+                MotionEvent.ACTION_UP -> {
+                    record(e)
+                    if (dragging) release() else if (anim == null && snap != Snap.CLOSED && sheet.translationY != yOf(snap)) settle(snap)
+                    reset()
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) release()
+                    reset()
+                }
+            }
+            return true
+        }
+    }
+
+    // ---------------------------------------------------------------- building the form
+
+    private fun label(t: String, top: Int = 18): TextView = act.text(t, 13f, act.getColor(R.color.muted)).apply {
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), dp(top), dp(4), dp(8)) }
+    }
+
+    private fun build() {
+        val c = act
+        val surface = c.getColor(R.color.surface)
+        val card = c.getColor(R.color.card)
+        val ink = c.getColor(R.color.ink)
+        val muted = c.getColor(R.color.muted)
+        val line = c.getColor(R.color.line)
+        val accent = c.getColor(R.color.accent)
+
+        dim.setBackgroundColor(c.getColor(R.color.dim))
+        dim.setOnClickListener { close() }
+        layer.addView(dim, FrameLayout.LayoutParams(MATCH, MATCH))
+        layer.isClickable = false
+
+        sheet.orientation = LinearLayout.VERTICAL
+        sheet.background = GradientDrawable().apply {
+            setColor(surface)
+            val r = c.pxf(28)
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        }
+        sheet.elevation = c.pxf(16)
+        sheet.isClickable = true
+        layer.addView(sheet, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.TOP))
+
+        // Handle and header. The save button stays visible at every height.
+        grab.orientation = LinearLayout.VERTICAL
+        grab.setPadding(dp(12), dp(8), dp(12), dp(6))
+        handle.background = rounded(line, c.pxf(2))
+        grab.addView(handle, LinearLayout.LayoutParams(dp(36), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6) })
+        val header = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(c.iconButton(R.drawable.ic_close, ink, "ปิด").apply { setOnClickListener { close() } })
+        header.addView(c.text(heading, 18f, ink, true).apply {
+            gravity = Gravity.CENTER
+            isFocusable = true
+        }, lp(0, WRAP, 1f))
+        header.addView(c.text("บันทึก", 15f, c.getColor(R.color.on_accent), true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(accent, c.pxf(20))
+            setPadding(dp(20), 0, dp(20), 0)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { save() }
+            pressable()
+        }, lp(WRAP, dp(40)).apply { marginStart = dp(8) })
+        grab.addView(header, LinearLayout.LayoutParams(MATCH, dp(48)))
+        sheet.addView(grab, LinearLayout.LayoutParams(MATCH, WRAP))
+        divider.setBackgroundColor(line)
+        divider.alpha = 0f
+        sheet.addView(divider, LinearLayout.LayoutParams(MATCH, dp(1)))
+
+        body.isFillViewport = true
+        body.overScrollMode = View.OVER_SCROLL_NEVER
+        body.isVerticalScrollBarEnabled = false
+        body.setOnScrollChangeListener { _, _, y, _, _ ->
+            val show = snap == Snap.FULL && y > dp(4)
+            if ((divider.alpha > 0.5f) != show) divider.animate().alpha(if (show) 1f else 0f).setDuration(150).start()
+        }
+        sheet.addView(body, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        form.orientation = LinearLayout.VERTICAL
+        form.setPadding(dp(20), dp(12), dp(20), dp(40))
+        body.addView(form, FrameLayout.LayoutParams(MATCH, WRAP))
+
+        // Title
+        titleField.apply {
+            hint = "ชื่องาน เช่น ส่งรายงานบทที่ 2"
+            setHintTextColor(muted)
+            setTextColor(ink)
+            textSize = 17f
+            setSingleLine()
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setText(task?.title.orEmpty())
+            setPadding(dp(18), 0, dp(18), 0)
+            background = rounded(card, c.pxf(20), dp(1.5f), if (task != null) accent else line)
+            contentDescription = "ชื่องาน"
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    errorText.visibility = View.GONE
+                    (background as GradientDrawable).setStroke(dp(1.5f), if (s.isNullOrBlank()) line else accent)
+                }
+            })
+        }
+        form.addView(titleField, LinearLayout.LayoutParams(MATCH, dp(56)))
+        errorText.visibility = View.GONE
+        form.addView(errorText, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(18), dp(6), 0, 0) })
+
+        // Reminder chips. "ไม่ตั้ง" replaces the old clear-reminder button.
+        form.addView(label("แจ้งเตือน"))
+        val wrap = WrapLayout(c, dp(8))
+        listOf("ไม่ตั้ง", "อีก 1 ชม.", "เย็นนี้ 18:00", "พรุ่งนี้ 09:00", "เลือกวันเวลา…").forEachIndexed { i, t ->
+            val chip = c.text(t, 14f, ink).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(16), 0, dp(16), 0)
+                height = dp(40)
+                minWidth = 0
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { pickWhen(i) }
+                pressable()
+            }
+            chips.add(chip)
+            wrap.addView(chip, ViewGroup.LayoutParams(WRAP, dp(40)))
+        }
+        form.addView(wrap, LinearLayout.LayoutParams(MATCH, WRAP))
+        form.addView(whenText, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), dp(8), 0, 0) })
+        paintWhen()
+
+        // Priority: segmented control with a sliding pill.
+        val prioRow = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
+        prioRow.addView(c.text("ความสำคัญ", 13f, muted), lp(0, WRAP, 1f))
+        prioRow.addView(prioName)
+        form.addView(prioRow, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), dp(18), dp(4), dp(8)) })
+        prioName.text = names[priority]
+        form.addView(Segmented(c, (0..4).map { "P$it" }, priority, 40, 20, 14f, names,
+            pillColor = { i -> c.getColor(if (i == 0) R.color.urgent else R.color.accent) }) { i ->
+            priority = i
+            prioName.text = names[i]
+        }, LinearLayout.LayoutParams(MATCH, WRAP))
+
+        // Hint row, only below full height.
+        hint.apply {
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { settle(Snap.FULL) }
+            addView(c.icon(R.drawable.ic_chevron, muted, 18).apply { rotation = 180f })
+            addView(c.text("ปัดขึ้นเพื่อใส่รายละเอียด หมวดหมู่ และ Focus", 13f, muted).apply { setPadding(dp(6), 0, 0, 0) })
+        }
+        form.addView(hint, LinearLayout.LayoutParams(MATCH, dp(48)).apply { topMargin = dp(10) })
+
+        // Detail
+        form.addView(label("รายละเอียด"))
+        detailField.apply {
+            hint = "โน้ตเพิ่มเติม (ไม่บังคับ)"
+            setHintTextColor(muted)
+            setTextColor(ink)
+            textSize = 15f
+            gravity = Gravity.TOP or Gravity.START
+            minHeight = dp(96)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setLineSpacing(0f, 1.15f)
+            setText(task?.detail.orEmpty())
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+            background = rounded(card, c.pxf(20), dp(1), line)
+            contentDescription = "รายละเอียด"
+        }
+        form.addView(detailField, LinearLayout.LayoutParams(MATCH, WRAP))
+
+        // Options grouped in one card, like a settings list.
+        form.addView(label("ตัวเลือก"))
+        val group = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(card, c.pxf(24))
+            clipToOutline = true
+        }
+        fun rule() = View(c).apply { setBackgroundColor(line) }
+        val catValue = c.text(category, 15f, muted)
+        val repValue = c.text(repeats[repeatIndex], 15f, muted)
+        val advValue = c.text(advances[advanceIndex], 15f, muted)
+        fun option(name: String, value: TextView, open: (View) -> Unit): View = LinearLayout(c).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), 0, dp(14), 0)
+            isClickable = true
+            isFocusable = true
+            addView(c.text(name, 15f, ink), lp(0, WRAP, 1f))
+            value.maxLines = 1
+            value.ellipsize = android.text.TextUtils.TruncateAt.END
+            value.maxWidth = dp(150)
+            addView(value, lp(WRAP, WRAP).apply { marginEnd = dp(8) })
+            addView(c.icon(R.drawable.ic_chevron, muted, 20))
+            setOnClickListener { v -> open(v) }
+        }
+        fun menuFrom(row: View, title: String, items: List<String>, selected: Int, pick: (Int) -> Unit) {
+            hideKeyboard()
+            row.setBackgroundColor(c.getColor(R.color.tinted))
+            drop.show(row, title, items.map { DropMenu.Item(it) }, selected, widthDp = 240, alignRight = true,
+                onClose = { row.setBackgroundColor(Color.TRANSPARENT) }, pick = pick)
+        }
+        group.addView(option("หมวดหมู่", catValue) { row ->
+            val list = (categories + category).distinct()
+            menuFrom(row, "หมวดหมู่", list + "พิมพ์หมวดใหม่…", list.indexOf(category)) { i ->
+                if (i < list.size) {
+                    category = list[i]
+                    catValue.text = category
+                } else typeCategory { name -> category = name; catValue.text = name }
+            }
+        }, LinearLayout.LayoutParams(MATCH, dp(56)))
+        group.addView(rule(), LinearLayout.LayoutParams(MATCH, dp(1)))
+        group.addView(option("ทำซ้ำ", repValue) { row ->
+            menuFrom(row, "การทำซ้ำ", repeats, repeatIndex) { i -> repeatIndex = i; repValue.text = repeats[i] }
+        }, LinearLayout.LayoutParams(MATCH, dp(56)))
+        group.addView(rule(), LinearLayout.LayoutParams(MATCH, dp(1)))
+        group.addView(option("เตือนล่วงหน้า", advValue) { row ->
+            menuFrom(row, "การเตือนล่วงหน้า", advances, advanceIndex) { i -> advanceIndex = i; advValue.text = advances[i] }
+        }, LinearLayout.LayoutParams(MATCH, dp(56)))
+        group.addView(rule(), LinearLayout.LayoutParams(MATCH, dp(1)))
+        lockSwitch = ToggleSwitch(c, lock)
+        val lockRow = LinearLayout(c).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), 0, dp(16), 0)
+            isClickable = true
+            isFocusable = true
+            addView(c.text("ล็อกแอปเมื่อเริ่ม Focus", 15f, ink), lp(0, WRAP, 1f))
+            addView(lockSwitch)
+        }
+        fun describeLock() { lockRow.contentDescription = "ล็อกแอปเมื่อเริ่ม Focus, " + if (lock) "เปิด" else "ปิด" }
+        describeLock()
+        lockRow.setOnClickListener {
+            lock = !lock
+            lockSwitch.set(lock, true)
+            describeLock()
+        }
+        group.addView(lockRow, LinearLayout.LayoutParams(MATCH, dp(60)))
+        form.addView(group, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    private fun typeCategory(done: (String) -> Unit) {
+        val field = EditText(act).apply {
+            hint = "ชื่อหมวดหมู่"
+            setSingleLine()
+            setPadding(act.px(20), act.px(12), act.px(20), act.px(12))
+        }
+        AlertDialog.Builder(act).setTitle("หมวดหมู่ใหม่").setView(field)
+            .setNegativeButton("ยกเลิก", null)
+            .setPositiveButton("ใช้หมวดนี้") { _, _ -> field.text.toString().trim().take(80).takeIf { it.isNotEmpty() }?.let(done) }
+            .show()
+    }
+
+    // ---------------------------------------------------------------- reminder chips
+
+    private fun eveningPassed(): Boolean = Calendar.getInstance().get(Calendar.HOUR_OF_DAY) >= 18
+
+    private fun pickWhen(i: Int) {
+        val cal = Calendar.getInstance().apply { set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
+        when (i) {
+            0 -> { reminder = 0; whenIndex = 0 }
+            1 -> { cal.add(Calendar.HOUR_OF_DAY, 1); reminder = cal.timeInMillis; whenIndex = 1 }
+            2 -> {
+                if (eveningPassed()) { Toaster.show(act, "เลย 18:00 ของวันนี้แล้ว"); return }
+                cal.set(Calendar.HOUR_OF_DAY, 18); cal.set(Calendar.MINUTE, 0); reminder = cal.timeInMillis; whenIndex = 2
+            }
+            3 -> {
+                cal.add(Calendar.DAY_OF_YEAR, 1); cal.set(Calendar.HOUR_OF_DAY, 9); cal.set(Calendar.MINUTE, 0)
+                reminder = cal.timeInMillis; whenIndex = 3
+            }
+            4 -> { chooseDateTime(); return }
+        }
+        paintWhen()
+    }
+
+    private fun chooseDateTime() {
+        hideKeyboard()
+        val now = System.currentTimeMillis()
+        val cal = Calendar.getInstance().apply { timeInMillis = if (reminder > now) reminder else now + 3600000 }
+        DatePickerDialog(act, { _, y, m, d ->
+            TimePickerDialog(act, { _, h, min ->
+                cal.set(y, m, d, h, min, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                if (cal.timeInMillis <= System.currentTimeMillis()) Toaster.show(act, "เลือกเวลาในอนาคต")
+                else {
+                    reminder = cal.timeInMillis
+                    whenIndex = 4
+                    paintWhen()
+                }
+            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), true).show()
+        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).apply {
+            datePicker.minDate = now - 1000
+        }.show()
+    }
+
+    private fun paintWhen() {
+        val c = act
+        chips.forEachIndexed { i, chip ->
+            val on = i == whenIndex
+            chip.background = if (on) rounded(c.getColor(R.color.accent), c.pxf(20), dp(1), c.getColor(R.color.accent))
+            else rounded(c.getColor(R.color.card), c.pxf(20), dp(1), c.getColor(R.color.line))
+            chip.setTextColor(c.getColor(if (on) R.color.on_accent else R.color.ink))
+            chip.typeface = if (on) MEDIUM else android.graphics.Typeface.DEFAULT
+            chip.isSelected = on
+            chip.alpha = if (i == 2 && eveningPassed() && !on) 0.45f else 1f
+        }
+        if (whenIndex == 0 || reminder == 0L) {
+            whenText.text = "ยังไม่ตั้งเวลาเตือน"
+            whenText.setTextColor(c.getColor(R.color.muted))
+        } else {
+            whenText.text = "จะเตือน " + When.short(reminder)
+            whenText.setTextColor(c.getColor(R.color.accent))
+        }
+    }
+
+    // ---------------------------------------------------------------- save
+
+    private fun save() {
+        val name = titleField.text.toString().trim()
+        if (name.isEmpty()) {
+            errorText.visibility = View.VISIBLE
+            (titleField.background as GradientDrawable).setStroke(dp(1.5f), act.getColor(R.color.urgent))
+            if (!Motion.reduced(act)) {
+                val d = act.pxf(6)
+                android.animation.ObjectAnimator.ofFloat(titleField, "translationX", 0f, -d, d, -d, d, 0f).setDuration(360).start()
+            }
+            if (snap == Snap.FULL) body.smoothScrollTo(0, 0)
+            return
+        }
+        val values = Values(
+            name, detailField.text.toString().trim(), if (whenIndex == 0) 0L else reminder, priority,
+            category.ifBlank { "อื่นๆ" }.take(80), lock, listOf(0, 1, 7)[repeatIndex], listOf(0, 15, 60, 1440)[advanceIndex]
+        )
+        val problem = onSave(values)
+        if (problem != null) {
+            Toaster.show(act, problem)
+            return
+        }
+        close()
+    }
+}

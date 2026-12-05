@@ -10,4 +10,8 @@
     <color name="ripple">#1F1F56D6</color>
     <color name="ripple_on_accent">#40FFFFFF</color>
     <color name="urgent">#B3261E</color>
+    <color name="soft">#F5F7FA</color>
+    <color name="stage_active">#9DB6EE</color>
+    <color name="dim">#73000000</color>
+    <color name="shadow">#29141E3C</color>
 </resources>
