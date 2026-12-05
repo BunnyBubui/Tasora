@@ -145,7 +145,7 @@ class MainActivity:Activity(){
             0->edit(task,task.parent)
             1->edit(null,task.id)
             2,3->{val siblings=tasks.filter{it.parent==task.parent};val at=siblings.indexOfFirst{it.id==task.id};val other=siblings.getOrNull(at+if(i==2)-1 else 1);if(other!=null)change{store.swap(task,other)}}
-            4->changeParent(task)
+            4->findViewById<View>(R.id.tasks).postDelayed({if(anchor.isAttachedToWindow)changeParent(task,anchor,rect)},200)
             5->if(!task.done && !Dependencies.blocked(tasks,task.id))focus.start(task) else Toast.makeText(this,"งานเสร็จแล้วหรือยังรอเงื่อนไข",Toast.LENGTH_SHORT).show()
             6->choosePrerequisite(task)
             7->AlertDialog.Builder(this).setTitle("ลบงานและงานย่อยทั้งหมด?").setNegativeButton("ยกเลิก",null).setPositiveButton("ลบ"){_,_->val subtreeIds=subtree(task.id);if(tasks.any{it.id !in subtreeIds&&it.prerequisite in subtreeIds}){Toast.makeText(this,"ยกเลิกการเชื่อมงานที่พึ่งพางานนี้ก่อนลบ",Toast.LENGTH_LONG).show();return@setPositiveButton};val deleted=tasks.filter{it.id in subtreeIds};val json=TaskExtras.export(deleted);undo={change{val ids=store.importTasks(json,true);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}}};change{val ids=store.descendants(task.id);store.delete(ids);ids.forEach{Reminder.cancel(this,it)}}}.show()
@@ -160,12 +160,17 @@ class MainActivity:Activity(){
             change{store.setPrerequisite(task.id,id)};d.dismiss()
         }.setNegativeButton("ยกเลิก",null).show()
     }
-    private fun changeParent(task:Task){
+    private fun changeParent(task:Task,anchor:View,rect:Rect?){
         val blocked=mutableSetOf(task.id)
         do{val before=blocked.size;tasks.filter{it.parent in blocked}.forEach{blocked.add(it.id)}}while(blocked.size!=before)
         val candidates=tasks.filter{it.id !in blocked}
-        val names=(listOf("งานหลัก (ไม่มีงานแม่)")+candidates.map{it.title}).toTypedArray()
-        AlertDialog.Builder(this).setTitle("ย้ายงานไปที่").setItems(names){_,i->val parent=if(i==0)0L else candidates[i-1].id;if(parent!=0L){overrides[parent]=true;saveFolds()};change{store.move(task.id,parent)}}.show()
+        val names=listOf("ไม่มีงานแม่ (ระดับบนสุด)")+candidates.map{it.title}
+        val current=if(task.parent==0L)0 else candidates.indexOfFirst{it.id==task.parent}+1
+        drop.show(anchor,rect?:DropMenu.rectOf(anchor),"ย้าย \""+task.title+"\" ไปไว้ใต้",names.map{DropMenu.Item(it)},current,widthDp=260,alignRight=true){i->
+            val parent=if(i==0)0L else candidates[i-1].id
+            if(parent==task.parent)return@show
+            if(parent!=0L){overrides[parent]=true;saveFolds()};change{store.move(task.id,parent)}
+        }
     }
     override fun onDestroy(){focus.dispose();worker.execute{store.close()};worker.shutdown();super.onDestroy()}
 
