@@ -24,7 +24,7 @@ class TaskFlowActivity : Activity() {
     private lateinit var store: TaskStore
     private val worker = Executors.newSingleThreadExecutor()
     private var all: List<Task> = emptyList()
-    private var id = 0L
+    private var taskId = 0L
     private val drop = DropMenu()
     private var sheet: TaskSheet? = null
     private var hideDone = false
@@ -40,7 +40,7 @@ class TaskFlowActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        id = intent.getLongExtra("id", 0L)
+        taskId = intent.getLongExtra("id", 0L)
         store = TaskStore(this)
         val ink = getColor(R.color.ink)
         val root = FrameLayout(this).apply { setBackgroundColor(getColor(R.color.surface)) }
@@ -72,7 +72,7 @@ class TaskFlowActivity : Activity() {
             contentDescription = "เพิ่มงานย่อย"
             addView(icon(R.drawable.ic_add_line, getColor(R.color.on_accent), 22))
             addView(text("เพิ่มงานย่อย", 16f, getColor(R.color.on_accent), true).apply { setPadding(dp(10), 0, 0, 0) })
-            setOnClickListener { openSheet(null, id, false) }
+            setOnClickListener { openSheet(null, taskId, false) }
             pressable()
         }
         root.addView(addButton, FrameLayout.LayoutParams(MATCH, dp(56), Gravity.BOTTOM).apply {
@@ -100,7 +100,7 @@ class TaskFlowActivity : Activity() {
                 if (isDestroyed || next == null) return@runOnUiThread
                 val before = all
                 all = next
-                if (all.none { it.id == id }) { finish(); return@runOnUiThread }
+                if (all.none { it.id == taskId }) { finish(); return@runOnUiThread }
                 after?.invoke(before)
                 render()
                 popStage = -1
@@ -174,7 +174,7 @@ class TaskFlowActivity : Activity() {
     }
 
     private fun render() {
-        val task = all.firstOrNull { it.id == id } ?: return
+        val task = all.firstOrNull { it.id == taskId } ?: return
         list.removeAllViews()
         val ink = getColor(R.color.ink)
         val muted = getColor(R.color.muted)
@@ -191,10 +191,10 @@ class TaskFlowActivity : Activity() {
         list.addView(chips, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), 0, dp(4), dp(14)) })
 
         // Summary card: ring, counts and one segment per stage.
-        val everything = FlowPlan.descendants(all, id)
+        val everything = FlowPlan.descendants(all, taskId)
         val doneN = everything.count { it.done }
         val total = everything.size
-        val stages = FlowPlan.stages(all, id)
+        val stages = FlowPlan.stages(all, taskId)
         val summary = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(18))
