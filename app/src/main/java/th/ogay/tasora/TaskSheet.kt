@@ -236,10 +236,6 @@ class TaskSheet(
         }
 
         private fun begin(e: MotionEvent) {
-            if (anim != null) {
-                anim?.cancel()
-                anim = null
-            }
             downX = e.rawX
             downY = e.rawY
             startY = translationY
@@ -262,6 +258,13 @@ class TaskSheet(
                 return false
             }
             dragging = true
+            // Take over from a running settle without a jump: measure from where the sheet is now.
+            if (anim != null) {
+                anim?.cancel()
+                anim = null
+            }
+            startY = translationY
+            downY = e.rawY
             hideKeyboard()
             if (!Motion.reduced(act)) handle.animate().scaleX(1.4f).setDuration(200).setInterpolator(Curves.EASE).start()
             return true
