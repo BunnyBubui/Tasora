@@ -562,7 +562,7 @@ class TaskSheet(
         lockRow.setOnClickListener {
             lock = !lock
             lockSwitch.set(lock, true)
-            Haptics.toggle(this, lock)
+            Haptics.toggle(lockRow, lock)
             describeLock()
         }
         group.addView(lockRow, LinearLayout.LayoutParams(MATCH, dp(60)))
