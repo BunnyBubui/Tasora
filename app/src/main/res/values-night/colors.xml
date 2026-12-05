@@ -14,4 +14,10 @@
     <color name="stage_active">#3E5A99</color>
     <color name="dim">#99000000</color>
     <color name="shadow">#8C000000</color>
+    <color name="glass_top">#F2242529</color>
+    <color name="glass_bottom">#EB1B1C20</color>
+    <color name="glass_edge">#26FFFFFF</color>
+    <color name="shade">#47000000</color>
+    <color name="shade_dialog">#80000000</color>
+    <color name="urgent_soft">#3A2422</color>
 </resources>

@@ -52,6 +52,18 @@ class TaskFlowActivity : Activity() {
         }
         bar.addView(iconButton(R.drawable.ic_back, ink, "กลับ", 48, 48, 24).apply { setOnClickListener { finish() } })
         bar.addView(text("รายละเอียดงาน", 16f, ink, true).apply { setPadding(dp(4), 0, 0, 0) }, lp(0, WRAP, 1f))
+        bar.addView(FrameLayout(this).apply {
+            isClickable = true
+            isFocusable = true
+            contentDescription = "เมนูงาน"
+            addView(icon(R.drawable.ic_more_v, getColor(R.color.muted), 22), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            menuPress(drop) { v, _ ->
+                val task = all.firstOrNull { it.id == taskId } ?: return@menuPress
+                drop.show(v, task.title, listOf(DropMenu.Item("แก้ไข", R.drawable.ic_s_edit), DropMenu.Item("เพิ่มงานย่อย", R.drawable.ic_add_line)), -1) { i ->
+                    if (i == 0) openSheet(task, task.parent, true) else openSheet(null, taskId, false)
+                }
+            }
+        }, lp(dp(48), dp(48)))
         column.addView(bar, LinearLayout.LayoutParams(MATCH, dp(56)))
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; clipToPadding = false }
         list = LinearLayout(this).apply {
@@ -66,7 +78,6 @@ class TaskFlowActivity : Activity() {
         addButton = LinearLayout(this).apply {
             gravity = Gravity.CENTER
             background = rounded(getColor(R.color.accent), pxf(28))
-            elevation = pxf(8)
             isClickable = true
             isFocusable = true
             contentDescription = "เพิ่มงานย่อย"
@@ -122,12 +133,14 @@ class TaskFlowActivity : Activity() {
 
     private fun toggle(t: Task) {
         if (!t.done && Dependencies.blocked(all, t.id)) {
+            Haptics.reject(list)
             val w = FlowPlan.waitingOn(all, t)
             Toaster.show(this, if (w != null) "ต้องทำ \"" + w.title + "\" ให้เสร็จก่อน" else "ทำงานก่อนหน้าให้เสร็จก่อน", 96)
             return
         }
         val siblings = all.filter { it.parent == t.parent && it.id != t.id }
         val waiting = siblings.filter { !it.done && Dependencies.blocked(all, it.id) }.map { it.id }.toSet()
+        if (t.done) Haptics.tick(list) else Haptics.confirm(list)
         change({
             store.complete(t.id, !t.done)
             store.all().firstOrNull { it.id == t.id }?.let { Reminder.schedule(this, it) }
@@ -136,7 +149,8 @@ class TaskFlowActivity : Activity() {
             if (freed.isNotEmpty()) {
                 val kids = all.filter { it.parent == freed[0].parent }.associateBy { it.id }
                 popStage = FlowPlan.stageOf(kids, freed[0])
-                Toaster.show(this, "ปลดล็อก \"" + freed[0].title + "\" แล้ว", 96)
+                Haptics.confirm(list)
+                Toaster.show(this, "ปลดล็อก " + freed[0].title + " แล้ว", 96)
             }
         }
     }
@@ -155,8 +169,7 @@ class TaskFlowActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (sheet?.back() == true) return
-        if (drop.showing) { drop.dismiss(true); return }
+        if (Overlays.back(this)) return
         @Suppress("DEPRECATION")
         super.onBackPressed()
     }
@@ -185,9 +198,16 @@ class TaskFlowActivity : Activity() {
 
         list.addView(text(task.title, 24f, ink, true), LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), dp(4), dp(4), dp(8)) })
         val chips = WrapLayout(this, dp(6))
-        chips.addView(chip(names[task.priority.coerceIn(0, 4)], getColor(R.color.tinted), accent, true))
+        val hot = task.priority <= 1
+        chips.addView(chip(names[task.priority.coerceIn(0, 4)], getColor(if (hot) R.color.urgent_soft else R.color.tinted), getColor(if (hot) R.color.urgent else R.color.accent), true))
         if (task.category.isNotBlank()) chips.addView(chip(task.category, card, ink, false))
-        if (task.reminder > 0) chips.addView(chip("ส่ง " + When.short(task.reminder), card, ink, false))
+        if (task.reminder > 0) chips.addView(chip("ส่ง " + When.short(task.reminder), card, ink, false).apply {
+            val d = getDrawable(R.drawable.ic_s_clock)?.mutate()
+            d?.setBounds(0, 0, dp(13), dp(13))
+            setCompoundDrawablesRelative(d, null, null, null)
+            compoundDrawablePadding = dp(4)
+            compoundDrawableTintList = android.content.res.ColorStateList.valueOf(muted)
+        })
         list.addView(chips, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), 0, dp(4), dp(14)) })
 
         // Summary card: ring, counts and one segment per stage.
@@ -290,7 +310,8 @@ class TaskFlowActivity : Activity() {
         val doneCount = s.tasks.count { it.done }
         val folded = folds[n] ?: (s.state == FlowPlan.DONE)
         val stateText = when (s.state) { FlowPlan.DONE -> "เสร็จแล้ว"; FlowPlan.ACTIVE -> "ทำได้ตอนนี้"; else -> "ยังต้องรอ" }
-        val sub = (if (s.tasks.size > 1) "ทำพร้อมกันได้ " + s.tasks.size + " งาน · " else s.tasks.size.toString() + " งาน · ") + "เสร็จ $doneCount/${s.tasks.size}"
+        val sub = if (s.state == FlowPlan.DONE) s.tasks.size.toString() + " งาน เสร็จครบ"
+            else (if (s.tasks.size > 1) "ทำพร้อมกันได้ " + s.tasks.size + " งาน " else s.tasks.size.toString() + " งาน ") + "เสร็จ $doneCount จาก ${s.tasks.size}"
         val headRow = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(40)
@@ -299,11 +320,24 @@ class TaskFlowActivity : Activity() {
             isFocusable = true
             contentDescription = "ขั้นที่ $n $stateText $sub, " + if (folded) "ย่ออยู่" else "ขยายอยู่"
             val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            texts.addView(text("ขั้นที่ $n · $stateText", 15f, ink, true))
+            val line = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            line.addView(text("ขั้นที่ $n", 15f, ink, true))
+            val (pillBg, pillFg) = when (s.state) {
+                FlowPlan.DONE -> getColor(R.color.tinted) to accent
+                FlowPlan.ACTIVE -> accent to getColor(R.color.on_accent)
+                else -> getColor(R.color.surface) to muted
+            }
+            line.addView(text(stateText, 12f, pillFg, true).apply {
+                gravity = Gravity.CENTER
+                height = dp(22)
+                setPadding(dp(9), 0, dp(9), 0)
+                background = rounded(pillBg, pxf(11))
+            }, lp(WRAP, dp(22)).apply { marginStart = dp(8) })
+            texts.addView(line)
             texts.addView(text(sub, 12f, muted))
             addView(texts, lp(0, WRAP, 1f))
             addView(icon(R.drawable.ic_chevron, muted, 20).apply { rotation = if (folded) 0f else 180f })
-            setOnClickListener { folds[n] = !folded; render() }
+            setOnClickListener { Haptics.fold(this); folds[n] = !folded; render() }
         }
         col.addView(headRow, LinearLayout.LayoutParams(MATCH, WRAP))
 
@@ -366,13 +400,23 @@ class TaskFlowActivity : Activity() {
         val wait = if (locked) FlowPlan.waitingOn(all, k) else null
         val pre = all.firstOrNull { it.id == k.prerequisite }
         val (note, tone) = when {
-            locked -> "รอ \"" + (wait?.title ?: "งานก่อนหน้า") + "\"" to muted
+            locked -> "รอ " + (wait?.title ?: "งานก่อนหน้า") to muted
             subs.isNotEmpty() -> "มีงานย่อย " + subs.size + " งาน" to muted
-            pre != null -> "ต่อจาก \"" + pre.title + "\"" to muted
+            pre != null -> "ต่อจาก " + pre.title to muted
             k.done -> "เสร็จแล้ว" to muted
             else -> "เริ่มได้ทันที" to accent
         }
-        texts.addView(text(note, 12f, tone).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        texts.addView(text(note, 12f, tone).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            if (locked) {
+                val d = getDrawable(R.drawable.ic_lock)?.mutate()
+                d?.setBounds(0, 0, dp(12), dp(12))
+                setCompoundDrawablesRelative(d, null, null, null)
+                compoundDrawablePadding = dp(4)
+                compoundDrawableTintList = android.content.res.ColorStateList.valueOf(tone)
+            }
+        })
         row.addView(texts, lp(0, WRAP, 1f))
         if (subs.isNotEmpty()) {
             val open = k.id in openSubs

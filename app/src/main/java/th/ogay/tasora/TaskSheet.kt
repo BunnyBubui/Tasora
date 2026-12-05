@@ -2,7 +2,6 @@ package th.ogay.tasora
 
 import android.animation.ValueAnimator
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.graphics.Color
@@ -102,6 +101,7 @@ class TaskSheet(
         layer.requestApplyInsets()
         sheet.translationY = 100000f
         dim.alpha = 0f
+        Overlays.add(act, layer, 0f) { if (drop.showing) drop.dismiss(true) else close() }
         layer.post {
             relayout()
             sheet.translationY = layer.height.toFloat()
@@ -162,9 +162,19 @@ class TaskSheet(
         }
     }
 
+    private var lastDetent = -1
+
     private fun updateDim() {
         val h = layer.height.toFloat()
         dim.alpha = clampF((h - sheet.translationY) / dp(440), 0f, 1f)
+        Overlays.setBlur(act, layer, dim.alpha)
+        // A light tick each time a dragged sheet passes one of its stops.
+        if (sheet.dragging) {
+            val y = sheet.translationY
+            val zone = Snap.values().indexOfFirst { abs(yOf(it) - y) < dp(24) }
+            if (zone >= 0 && zone != lastDetent) Haptics.detent(sheet)
+            lastDetent = zone
+        }
     }
 
     private fun settle(to: Snap) {
@@ -204,6 +214,7 @@ class TaskSheet(
 
     private fun remove() {
         drop.dismiss(false)
+        Overlays.remove(act, layer)
         if (layer.parent != null) {
             content?.removeView(layer)
             onClosed()
@@ -285,6 +296,7 @@ class TaskSheet(
             val best = Snap.values().minByOrNull { abs(yOf(it) - aim) } ?: Snap.HALF
             handle.animate().scaleX(1f).setDuration(200).setInterpolator(Curves.EASE).start()
             if (best == Snap.CLOSED) hideKeyboard()
+            Haptics.fold(this)
             settle(best)
         }
 
@@ -349,18 +361,17 @@ class TaskSheet(
         val line = c.getColor(R.color.line)
         val accent = c.getColor(R.color.accent)
 
-        dim.setBackgroundColor(c.getColor(R.color.dim))
+        dim.setBackgroundColor(c.getColor(R.color.shade))
         dim.setOnClickListener { close() }
         layer.addView(dim, FrameLayout.LayoutParams(MATCH, MATCH))
         layer.isClickable = false
 
         sheet.orientation = LinearLayout.VERTICAL
-        sheet.background = GradientDrawable().apply {
-            setColor(surface)
+        // Glass, no shadow: the page behind dims and blurs instead.
+        sheet.background = c.glass(28).apply {
             val r = c.pxf(28)
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         }
-        sheet.elevation = c.pxf(16)
         sheet.isClickable = true
         layer.addView(sheet, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.TOP))
 
@@ -430,7 +441,7 @@ class TaskSheet(
         // Reminder chips. "ไม่ตั้ง" replaces the old clear-reminder button.
         form.addView(label("แจ้งเตือน"))
         val wrap = WrapLayout(c, dp(8))
-        listOf("ไม่ตั้ง", "อีก 1 ชม.", "เย็นนี้ 18:00", "พรุ่งนี้ 09:00", "เลือกวันเวลา…").forEachIndexed { i, t ->
+        listOf("ไม่ตั้ง", "อีก 1 ชม.", "เย็นนี้ 18:00", "พรุ่งนี้ 09:00", "เลือกวันเวลา").forEachIndexed { i, t ->
             val chip = c.text(t, 14f, ink).apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(16), 0, dp(16), 0)
@@ -513,15 +524,15 @@ class TaskSheet(
             addView(c.icon(R.drawable.ic_chevron, muted, 20))
             setOnClickListener { v -> open(v) }
         }
-        fun menuFrom(row: View, title: String, items: List<String>, selected: Int, pick: (Int) -> Unit) {
+        fun menuFrom(row: View, title: String, items: List<DropMenu.Item>, selected: Int, pick: (Int) -> Unit) {
             hideKeyboard()
             row.setBackgroundColor(c.getColor(R.color.tinted))
-            drop.show(row, title, items.map { DropMenu.Item(it) }, selected, widthDp = 240, alignRight = true,
+            drop.show(row, title, items, selected, widthDp = 232, alignRight = true,
                 onClose = { row.setBackgroundColor(Color.TRANSPARENT) }, pick = pick)
         }
         group.addView(option("หมวดหมู่", catValue) { row ->
             val list = (categories + category).distinct()
-            menuFrom(row, "หมวดหมู่", list + "พิมพ์หมวดใหม่…", list.indexOf(category)) { i ->
+            menuFrom(row, "หมวดหมู่", list.map { DropMenu.Item(it, R.drawable.ic_s_tag) } + DropMenu.Item("พิมพ์หมวดใหม่", R.drawable.ic_add_line), list.indexOf(category)) { i ->
                 if (i < list.size) {
                     category = list[i]
                     catValue.text = category
@@ -530,11 +541,11 @@ class TaskSheet(
         }, LinearLayout.LayoutParams(MATCH, dp(56)))
         group.addView(rule(), LinearLayout.LayoutParams(MATCH, dp(1)))
         group.addView(option("ทำซ้ำ", repValue) { row ->
-            menuFrom(row, "การทำซ้ำ", repeats, repeatIndex) { i -> repeatIndex = i; repValue.text = repeats[i] }
+            menuFrom(row, "การทำซ้ำ", repeats.map { DropMenu.Item(it, R.drawable.ic_s_repeat) }, repeatIndex) { i -> repeatIndex = i; repValue.text = repeats[i] }
         }, LinearLayout.LayoutParams(MATCH, dp(56)))
         group.addView(rule(), LinearLayout.LayoutParams(MATCH, dp(1)))
         group.addView(option("เตือนล่วงหน้า", advValue) { row ->
-            menuFrom(row, "การเตือนล่วงหน้า", advances, advanceIndex) { i -> advanceIndex = i; advValue.text = advances[i] }
+            menuFrom(row, "การเตือนล่วงหน้า", advances.map { DropMenu.Item(it, R.drawable.ic_s_clock) }, advanceIndex) { i -> advanceIndex = i; advValue.text = advances[i] }
         }, LinearLayout.LayoutParams(MATCH, dp(56)))
         group.addView(rule(), LinearLayout.LayoutParams(MATCH, dp(1)))
         lockSwitch = ToggleSwitch(c, lock)
@@ -551,6 +562,7 @@ class TaskSheet(
         lockRow.setOnClickListener {
             lock = !lock
             lockSwitch.set(lock, true)
+            Haptics.toggle(this, lock)
             describeLock()
         }
         group.addView(lockRow, LinearLayout.LayoutParams(MATCH, dp(60)))
@@ -560,13 +572,20 @@ class TaskSheet(
     private fun typeCategory(done: (String) -> Unit) {
         val field = EditText(act).apply {
             hint = "ชื่อหมวดหมู่"
+            setHintTextColor(act.getColor(R.color.muted))
+            setTextColor(act.getColor(R.color.ink))
+            textSize = 16f
             setSingleLine()
-            setPadding(act.px(20), act.px(12), act.px(20), act.px(12))
+            setPadding(act.px(16), 0, act.px(16), 0)
+            background = rounded(act.getColor(R.color.card), act.pxf(20), act.px(1), act.getColor(R.color.line))
+            minHeight = act.px(52)
         }
-        AlertDialog.Builder(act).setTitle("หมวดหมู่ใหม่").setView(field)
-            .setNegativeButton("ยกเลิก", null)
-            .setPositiveButton("ใช้หมวดนี้") { _, _ -> field.text.toString().trim().take(80).takeIf { it.isNotEmpty() }?.let(done) }
-            .show()
+        GlassDialog.ask(act, "หมวดหมู่ใหม่", R.drawable.ic_s_tag, null, "ใช้หมวดนี้", body = field) {
+            val name = field.text.toString().trim().take(80)
+            if (name.isNotEmpty()) done(name)
+            name.isNotEmpty()
+        }
+        field.post { field.requestFocus(); (act.getSystemService(Activity.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, 0) }
     }
 
     // ---------------------------------------------------------------- reminder chips

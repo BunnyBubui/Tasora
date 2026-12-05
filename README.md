@@ -1,4 +1,4 @@
-# Tasora v0.6.0
+# Tasora v0.7.0
 
 Native Kotlin + Java, ColorOS-inspired UI, offline SQLite. Android 8.0+.
 
@@ -50,3 +50,13 @@ Limitations: Focus uses user-exitable Android screen pinning rather than device-
 - The flow icon on a card opens the task page: overall progress, then the direct subtasks as stages ordered by "งานที่ต้องเสร็จก่อน". Each stage shows whether it is done, can be worked on now, or is still waiting; waiting tasks show a lock and what they wait for. Finishing a task that others wait for unlocks them with a message.
 - Dropdowns open below or above depending on space, scroll when they do not fit, and show a frame that follows the finger; dragging near the list edge scrolls it.
 - No database change. Device checks are in docs/v0.6-ui-device-test.md.
+
+
+## v0.7: glass, Lumora motion, haptics, drag to reorder
+- Menus, dialogs and sheets are frosted glass drawn inside the app window, with no drop shadow; the page behind dims and blurs (Android 12+). Menus grow out of the control like a drop and sink back into it; dialogs grow out of the tap point. Menu rows have icons.
+- Hold a three-dot button for 150 ms to open its menu under the finger, slide to a row and lift to pick. Inside a menu the highlight follows the finger; outside the card it fades and lifting there picks nothing.
+- Every card and subtask row has a grip in front of the check circle (drag to reorder) and a three-dot menu at the end. Subtasks fold from a row at the bottom of the card, which also opens the task page. Move up and move down left the menu; TalkBack still offers them.
+- Haptics use the standard Android feedback constants that ColorOS plays through its own motor: tap, tick on each menu row, long press, confirm, reject, fold, drag start, slot, drop, sheet detents and switches. The phone's touch feedback setting still applies.
+- No separator characters in the interface; task details show as small tags.
+- Delete, import, Focus stop and the app-lock note are glass dialogs. Today, prerequisites, Focus start and Focus history are glass sheets.
+- No database change. Device checks are in docs/v0.7-ui-device-test.md.

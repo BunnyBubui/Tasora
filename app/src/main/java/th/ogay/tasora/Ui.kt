@@ -238,7 +238,7 @@ class Segmented(
                 contentDescription = descriptions[i]
                 isClickable = true
                 isFocusable = true
-                setOnClickListener { select(i, true); onPick(i) }
+                setOnClickListener { select(i, true); Haptics.tick(this); onPick(i) }
             }
             cells.add(cell)
             row.addView(cell, lp(0, MATCH, 1f))
@@ -327,7 +327,6 @@ object Toaster {
         val v = a.text(message, 14f, a.getColor(R.color.surface)).apply {
             background = rounded(a.getColor(R.color.ink), a.pxf(20))
             setPadding(a.px(18), a.px(12), a.px(18), a.px(12))
-            elevation = a.pxf(8)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
