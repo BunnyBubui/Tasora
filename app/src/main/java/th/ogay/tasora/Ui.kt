@@ -106,6 +106,9 @@ object When {
             else -> other.format(Date(at))
         }
     }
+    /** "วันนี้ 15:00 ถึง 17:00". */
+    fun range(start: Long, end: Long): String = short(start) + " ถึง " + time.format(Date(end))
+    fun hm(at: Long): String = time.format(Date(at))
 }
 
 /** Check circle from the design: an outlined ring, or an accent disc with a check. */

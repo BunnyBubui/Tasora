@@ -164,7 +164,7 @@ class TaskFlowActivity : Activity() {
                 if (task == null) Toaster.show(this, "เพิ่ม \"" + v.title + "\" แล้ว", 96)
                 null
             }
-        }, { sheet = null }).also { it.open() }
+        }, { sheet = null }, others = all).also { it.open() }
     }
 
     @Deprecated("Deprecated in Java")
@@ -201,7 +201,14 @@ class TaskFlowActivity : Activity() {
         val hot = task.priority <= 1
         chips.addView(chip(names[task.priority.coerceIn(0, 4)], getColor(if (hot) R.color.urgent_soft else R.color.tinted), getColor(if (hot) R.color.urgent else R.color.accent), true))
         if (task.category.isNotBlank()) chips.addView(chip(task.category, card, ink, false))
-        if (task.reminder > 0) chips.addView(chip("ส่ง " + When.short(task.reminder), card, ink, false).apply {
+        if (task.hasRange()) chips.addView(chip(When.range(task.start, task.end), card, ink, false).apply {
+            val d = getDrawable(R.drawable.ic_s_clock)?.mutate()
+            d?.setBounds(0, 0, dp(13), dp(13))
+            setCompoundDrawablesRelative(d, null, null, null)
+            compoundDrawablePadding = dp(4)
+            compoundDrawableTintList = android.content.res.ColorStateList.valueOf(muted)
+        })
+        else if (task.reminder > 0) chips.addView(chip("ส่ง " + When.short(task.reminder), card, ink, false).apply {
             val d = getDrawable(R.drawable.ic_s_clock)?.mutate()
             d?.setBounds(0, 0, dp(13), dp(13))
             setCompoundDrawablesRelative(d, null, null, null)
@@ -209,6 +216,13 @@ class TaskFlowActivity : Activity() {
             compoundDrawableTintList = android.content.res.ColorStateList.valueOf(muted)
         })
         list.addView(chips, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), 0, dp(4), dp(14)) })
+
+        // v0.10: why and final scene, for top-level tasks.
+        if (task.parent == 0L) {
+            list.addView(Why.pageCards(this, task.why, task.scene, Goal.load(this)) {
+                WhySheet(this, task.title, task.why, task.scene) { w, sc -> change({ store.setWhy(task.id, w, sc) }) }.open()
+            }, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(14) })
+        }
 
         // Summary card: ring, counts and one segment per stage.
         val everything = FlowPlan.descendants(all, taskId)

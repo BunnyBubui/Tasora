@@ -4,9 +4,11 @@
             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Tasora" android:textSize="34sp" android:textColor="@color/ink" android:fontFamily="sans-serif-medium"/>
             <TextView android:id="@+id/date" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="" android:textSize="13sp" android:textColor="@color/muted"/>
         </LinearLayout>
+        <ImageButton android:id="@+id/calendar" style="@style/TasoraIconButton" android:background="@drawable/icon_fill_bg" android:src="@drawable/ic_s_cal" android:contentDescription="มุมมองวัน" android:layout_marginEnd="8dp"/>
         <ImageButton android:id="@+id/tools" style="@style/TasoraIconButton" android:background="@drawable/icon_fill_bg" android:src="@drawable/ic_settings" android:contentDescription="เครื่องมือ"/>
     </LinearLayout>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:orientation="vertical" android:background="@drawable/card_bg" android:padding="18dp">
+    <FrameLayout android:id="@+id/goal_slot" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"/>
+    <LinearLayout android:id="@+id/overview" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:orientation="vertical" android:background="@drawable/card_bg" android:padding="18dp">
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ภาพรวมงาน" android:textSize="14sp" android:textColor="@color/muted"/>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:layout_marginTop="8dp">
             <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">

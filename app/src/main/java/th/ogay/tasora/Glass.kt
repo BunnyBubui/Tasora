@@ -348,6 +348,7 @@ class GlassPanel(private val a: Activity, title: String, subtitle: String, icon:
     private val panel = LinearLayout(a)
     private val header = LinearLayout(a)
     val body = LinearLayout(a)
+    private val row = LinearLayout(a)
     private var closing = false
     private var navPad = 0
 
@@ -365,7 +366,7 @@ class GlassPanel(private val a: Activity, title: String, subtitle: String, icon:
         header.setPadding(a.px(20), a.px(8), a.px(12), 0)
         header.addView(View(a).apply { background = rounded(a.getColor(R.color.line), a.pxf(2)) },
             LinearLayout.LayoutParams(a.px(36), a.px(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = a.px(10) })
-        val row = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL }
+        row.gravity = Gravity.CENTER_VERTICAL
         row.addView(FrameLayout(a).apply {
             background = rounded(a.getColor(R.color.tinted), a.pxf(14))
             addView(a.icon(icon, a.getColor(R.color.accent), 22), FrameLayout.LayoutParams(a.px(22), a.px(22), Gravity.CENTER))
@@ -386,7 +387,8 @@ class GlassPanel(private val a: Activity, title: String, subtitle: String, icon:
         }, LinearLayout.LayoutParams(MATCH, WRAP, 1f))
         layer.addView(panel, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
         layer.setOnApplyWindowInsetsListener { _, ins ->
-            navPad = navBottom(ins)
+            val ime = if (Build.VERSION.SDK_INT >= 30) ins.getInsets(android.view.WindowInsets.Type.ime()).bottom else 0
+            navPad = max(navBottom(ins), ime)
             body.setPadding(a.px(20), a.px(8), a.px(20), a.px(24) + navPad)
             (panel.layoutParams as FrameLayout.LayoutParams).topMargin = statusTop(ins) + a.px(56)
             panel.requestLayout()
@@ -451,6 +453,21 @@ class GlassPanel(private val a: Activity, title: String, subtitle: String, icon:
         shade.animate().alpha(0f).setDuration(260).start()
         panel.animate().translationY(panel.height.toFloat()).setInterpolator(Curves.OUT).setDuration(if (Motion.reduced(a)) 0 else 300)
             .withEndAction { content?.removeView(layer); onClosed() }.start()
+    }
+
+    /** A pill button in the header, left of the close button (for "บันทึก" or "เสร็จ"). */
+    fun action(label: String, onClick: () -> Unit): TextView {
+        val b = a.text(label, 15f, a.getColor(R.color.on_accent), true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(a.getColor(R.color.accent), a.pxf(20))
+            setPadding(a.px(18), 0, a.px(18), 0)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+            pressable()
+        }
+        row.addView(b, row.childCount - 1, lp(WRAP, a.px(40)).apply { marginEnd = a.px(4) })
+        return b
     }
 
     /** A rounded white group for rows, as in the design. */

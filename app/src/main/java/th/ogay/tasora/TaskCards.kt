@@ -141,9 +141,17 @@ class TaskCards(
         wrap.addView(tag(c, "P" + t.priority, color = c.getColor(if (hot) R.color.urgent else R.color.muted),
             pill = c.getColor(if (hot) R.color.urgent_soft else R.color.surface)))
         if (t.category.isNotBlank()) wrap.addView(tag(c, t.category))
-        if (t.reminder > 0) {
+        if (t.hasRange()) {
+            // v0.9: the time range; while it is on, "กำลังทำ" with the minutes left.
+            when {
+                !t.done && t.end <= now -> wrap.addView(tag(c, "เลยเวลา " + When.range(t.start, t.end), R.drawable.ic_s_alert, c.getColor(R.color.urgent)))
+                else -> wrap.addView(tag(c, When.range(t.start, t.end), R.drawable.ic_s_clock))
+            }
+            if (!t.done && now >= t.start && now < t.end)
+                wrap.addView(tag(c, "กำลังทำ เหลือ " + Clock.length(((t.end - now + 59999) / 60000).toInt()), color = c.getColor(R.color.accent), pill = c.getColor(R.color.tinted)))
+        } else if (t.reminder > 0) {
             if (!t.done && t.reminder < now) wrap.addView(tag(c, "เกินกำหนด", R.drawable.ic_s_alert, c.getColor(R.color.urgent)))
-            else wrap.addView(tag(c, When.short(t.reminder), R.drawable.ic_s_clock))
+            else wrap.addView(tag(c, When.short(t.reminder), R.drawable.ic_s_bell))
         }
         if (t.id in blockedIds && !t.done) wrap.addView(tag(c, "รองานก่อนหน้า", R.drawable.ic_lock))
         when (t.repeat) {

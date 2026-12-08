@@ -92,6 +92,7 @@ object TaskSaving {
     fun problem(tasks: List<Task>, task: Task?, v: TaskSheet.Values): String? {
         if (task != null && v.repeat > 0 && tasks.any { it.prerequisite == task.id }) return "งานที่เป็นเงื่อนไขของงานอื่นไม่สามารถทำซ้ำได้"
         if (v.repeat > 0 && v.reminder == 0L) return "งานทำซ้ำต้องกำหนดเวลา"
+        if (v.start > 0 && v.end < v.start + 15 * 60000L) return "เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่มอย่างน้อย 15 นาที"
         return null
     }
 
@@ -103,7 +104,7 @@ object TaskSaving {
 
     /** Runs on the worker thread. */
     fun write(c: Context, store: TaskStore, task: Task?, parent: Long, v: TaskSheet.Values): Long {
-        val id = store.save(task?.id, parent, v.title, v.detail, v.reminder, v.priority, v.category, v.lock, v.repeat, v.advance)
+        val id = store.save(task?.id, parent, v.title, v.detail, v.reminder, v.priority, v.category, v.lock, v.repeat, v.advance, v.start, v.end, v.why, v.scene)
         store.all().firstOrNull { it.id == id }?.let { Reminder.schedule(c, it) }
         return id
     }

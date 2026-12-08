@@ -43,11 +43,15 @@ class TaskSheet(
     private val categories: List<String>,
     private val startFull: Boolean,
     private val onSave: (Values) -> String?,
-    private val onClosed: () -> Unit = {}
+    private val onClosed: () -> Unit = {},
+    initStart: Long = 0,
+    initEnd: Long = 0,
+    private val others: List<Task> = emptyList()
 ) {
     class Values(
         val title: String, val detail: String, val reminder: Long, val priority: Int,
-        val category: String, val lock: Boolean, val repeat: Int, val advance: Int
+        val category: String, val lock: Boolean, val repeat: Int, val advance: Int,
+        val start: Long = 0, val end: Long = 0, val why: String = "", val scene: String = ""
     )
 
     private enum class Snap { FULL, HALF, CLOSED }
@@ -76,8 +80,17 @@ class TaskSheet(
     private var navBottom = 0
     private var imeExtra = 0
 
-    private var reminder = task?.reminder ?: 0L
-    private var whenIndex = if (reminder > 0) 4 else 0
+    // v0.9 time range and v0.10 why / final scene (top-level tasks only).
+    private var rangeStart = if (task?.hasRange() == true) task.start else if (task == null && initEnd > initStart) initStart else 0L
+    private var rangeEnd = if (task?.hasRange() == true) task.end else if (task == null && initEnd > initStart) initEnd else 0L
+    private var why = task?.why.orEmpty()
+    private var scene = task?.scene.orEmpty()
+    private val topLevel = (task?.parent ?: parent) == 0L
+    private val whyBox = FrameLayout(act)
+    private val rangeBox = FrameLayout(act)
+
+    private var reminder = task?.reminder ?: if (rangeStart > 0) rangeStart else 0L
+    private var whenIndex = if (rangeStart > 0 && reminder == rangeStart) 5 else if (reminder > 0) 4 else 0
     private var priority = task?.priority ?: 2
     private var category = task?.category ?: "อื่นๆ"
     private var repeatIndex = if (task?.repeat == 1) 1 else if (task?.repeat == 7) 2 else 0
@@ -128,7 +141,7 @@ class TaskSheet(
         val full = (topInset + dp(12)).toFloat()
         return when (s) {
             Snap.FULL -> full
-            Snap.HALF -> max(full, h - dp(440) - imeExtra)
+            Snap.HALF -> max(full, h - dp(560) - imeExtra)
             Snap.CLOSED -> h
         }
     }
@@ -438,10 +451,19 @@ class TaskSheet(
         errorText.visibility = View.GONE
         form.addView(errorText, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(18), dp(6), 0, 0) })
 
+        if (topLevel) {
+            form.addView(label("ทำไม และภาพปลายทาง", 16))
+            form.addView(whyBox, LinearLayout.LayoutParams(MATCH, WRAP))
+            paintWhy()
+        }
+        form.addView(label("เวลาทำ", 16))
+        form.addView(rangeBox, LinearLayout.LayoutParams(MATCH, WRAP))
+        paintRange()
+
         // Reminder chips. "ไม่ตั้ง" replaces the old clear-reminder button.
         form.addView(label("แจ้งเตือน"))
         val wrap = WrapLayout(c, dp(8))
-        listOf("ไม่ตั้ง", "อีก 1 ชม.", "เย็นนี้ 18:00", "พรุ่งนี้ 09:00", "เลือกวันเวลา").forEachIndexed { i, t ->
+        listOf("ไม่ตั้ง", "อีก 1 ชม.", "เย็นนี้ 18:00", "พรุ่งนี้ 09:00", "เลือกวันเวลา", "ตอนเริ่มงาน").forEachIndexed { i, t ->
             val chip = c.text(t, 14f, ink).apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(16), 0, dp(16), 0)
@@ -588,6 +610,74 @@ class TaskSheet(
         field.post { field.requestFocus(); (act.getSystemService(Activity.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, 0) }
     }
 
+    // ---------------------------------------------------------------- why and the time range
+
+    private fun paintWhy() {
+        whyBox.removeAllViews()
+        whyBox.addView(Why.entryCard(act, why, scene) {
+            hideKeyboard()
+            WhySheet(act, titleField.text.toString().trim(), why, scene) { w, sc -> why = w; scene = sc; paintWhy() }.open()
+        }, FrameLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    private fun paintRange() {
+        val c = act
+        rangeBox.removeAllViews()
+        val row = LinearLayout(c).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), 0, dp(12), 0)
+            background = rounded(c.getColor(R.color.card), c.pxf(20))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { Haptics.tap(it); chooseRange() }
+            pressable(0.985f)
+        }
+        row.addView(Why.tile(c, R.drawable.ic_s_clock))
+        val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
+        if (rangeStart > 0) {
+            val d = Clock.dayOf(rangeStart)
+            val s = Clock.minuteOf(rangeStart)
+            val e = Clock.endMinute(rangeStart, rangeEnd)
+            col.addView(c.text(Clock.dayLabel(d), 13f, c.getColor(R.color.muted)))
+            col.addView(c.text(Clock.hhmm(s) + " ถึง " + Clock.hhmm(e), 20f, c.getColor(R.color.ink), true))
+            row.addView(col, lp(0, WRAP, 1f))
+            row.addView(c.text(Clock.length(e - s), 13f, c.getColor(R.color.accent), true).apply {
+                gravity = Gravity.CENTER; setPadding(dp(10), 0, dp(10), 0); background = rounded(c.getColor(R.color.tinted), c.pxf(14))
+            }, lp(WRAP, dp(28)))
+            row.contentDescription = "เวลาทำ " + Clock.dayLabel(d) + " " + Clock.hhmm(s) + " ถึง " + Clock.hhmm(e)
+        } else {
+            col.addView(c.text("ยังไม่ตั้งเวลาทำ", 15f, c.getColor(R.color.ink), true))
+            col.addView(c.text("แตะเพื่อเลือกวัน เวลาเริ่ม และเวลาสิ้นสุด", 12f, c.getColor(R.color.muted)))
+            row.addView(col, lp(0, WRAP, 1f))
+            row.contentDescription = "ตั้งเวลาทำ"
+        }
+        row.addView(c.icon(R.drawable.ic_chevron, c.getColor(R.color.muted), 18).apply { rotation = -90f })
+        rangeBox.addView(row, FrameLayout.LayoutParams(MATCH, dp(72)))
+    }
+
+    private fun chooseRange() {
+        hideKeyboard()
+        val had = rangeStart > 0
+        val day = if (had) Clock.dayOf(rangeStart) else java.time.LocalDate.now()
+        val s0 = if (had) Clock.minuteOf(rangeStart) else minOf(1380, (Clock.nowMinute() / 30 + 1) * 30)
+        val e0 = if (had) Clock.endMinute(rangeStart, rangeEnd) else s0 + 60
+        TimeSheet(act, titleField.text.toString().trim(), priority, day, s0, e0, task?.id ?: -1L, others, had, { d, s, e ->
+            val wasTied = whenIndex == 5
+            rangeStart = Clock.at(d, s)
+            rangeEnd = Clock.at(d, e)
+            // A new range reminds at its start unless another reminder was chosen.
+            if (wasTied || (!had && whenIndex == 0)) { reminder = rangeStart; whenIndex = 5 }
+            paintRange()
+            paintWhen()
+        }, {
+            rangeStart = 0L
+            rangeEnd = 0L
+            if (whenIndex == 5) { whenIndex = 0; reminder = 0L }
+            paintRange()
+            paintWhen()
+        }).open()
+    }
+
     // ---------------------------------------------------------------- reminder chips
 
     private fun eveningPassed(): Boolean = Calendar.getInstance().get(Calendar.HOUR_OF_DAY) >= 18
@@ -606,6 +696,7 @@ class TaskSheet(
                 reminder = cal.timeInMillis; whenIndex = 3
             }
             4 -> { chooseDateTime(); return }
+            5 -> { if (rangeStart == 0L) return; reminder = rangeStart; whenIndex = 5 }
         }
         paintWhen()
     }
@@ -640,6 +731,7 @@ class TaskSheet(
             chip.typeface = if (on) MEDIUM else android.graphics.Typeface.DEFAULT
             chip.isSelected = on
             chip.alpha = if (i == 2 && eveningPassed() && !on) 0.45f else 1f
+            if (i == 5) chip.visibility = if (rangeStart > 0) View.VISIBLE else View.GONE
         }
         if (whenIndex == 0 || reminder == 0L) {
             whenText.text = "ยังไม่ตั้งเวลาเตือน"
@@ -666,7 +758,8 @@ class TaskSheet(
         }
         val values = Values(
             name, detailField.text.toString().trim(), if (whenIndex == 0) 0L else reminder, priority,
-            category.ifBlank { "อื่นๆ" }.take(80), lock, listOf(0, 1, 7)[repeatIndex], listOf(0, 15, 60, 1440)[advanceIndex]
+            category.ifBlank { "อื่นๆ" }.take(80), lock, listOf(0, 1, 7)[repeatIndex], listOf(0, 15, 60, 1440)[advanceIndex],
+            rangeStart, rangeEnd, if (topLevel) why else task?.why.orEmpty(), if (topLevel) scene else task?.scene.orEmpty()
         )
         val problem = onSave(values)
         if (problem != null) {

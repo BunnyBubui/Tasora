@@ -33,18 +33,18 @@ jobs:
       - name: Compile and lint
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
       - name: Prepare APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk Tasora-v0.7.0.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Tasora-v0.10.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Tasora-v0.7.0
-          path: Tasora-v0.7.0.apk
-      - name: Publish v0.7 pre-release
+          name: Tasora-v0.10.0
+          path: Tasora-v0.10.0.apk
+      - name: Publish v0.10 pre-release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v0.7.0 >/dev/null 2>&1; then
-            gh release upload v0.7.0 Tasora-v0.7.0.apk --clobber
+          if gh release view v0.10.0 >/dev/null 2>&1; then
+            gh release upload v0.10.0 Tasora-v0.10.0.apk --clobber
           else
-            gh release create v0.7.0 Tasora-v0.7.0.apk --target "$GITHUB_SHA" --title "Tasora v0.7.0" --notes "Glass menus and dialogs with Lumora motion, OPPO-tuned haptics, drag to reorder. Debug-signed preview." --prerelease
+            gh release create v0.10.0 Tasora-v0.10.0.apk --target "$GITHUB_SHA" --title "Tasora v0.10.0" --notes "Big goal on the home screen and widget, a time range for each task with a one-day view, and Why and Final scene for each task. Debug-signed preview." --prerelease
           fi

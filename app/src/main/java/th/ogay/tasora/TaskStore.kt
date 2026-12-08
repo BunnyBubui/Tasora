@@ -4,9 +4,9 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"tasora.db",null,3) {
+class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"tasora.db",null,4) {
     override fun onCreate(db:SQLiteDatabase) {
-        db.execSQL("CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER NOT NULL DEFAULT 0,title TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '',done INTEGER NOT NULL DEFAULT 0,collapsed INTEGER NOT NULL DEFAULT 0,reminder INTEGER NOT NULL DEFAULT 0,position INTEGER NOT NULL DEFAULT 0,priority INTEGER NOT NULL DEFAULT 2,category TEXT NOT NULL DEFAULT 'อื่นๆ',focus_lock INTEGER NOT NULL DEFAULT 0,repeat_days INTEGER NOT NULL DEFAULT 0,advance_minutes INTEGER NOT NULL DEFAULT 0,prerequisite INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER NOT NULL DEFAULT 0,title TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '',done INTEGER NOT NULL DEFAULT 0,collapsed INTEGER NOT NULL DEFAULT 0,reminder INTEGER NOT NULL DEFAULT 0,position INTEGER NOT NULL DEFAULT 0,priority INTEGER NOT NULL DEFAULT 2,category TEXT NOT NULL DEFAULT 'อื่นๆ',focus_lock INTEGER NOT NULL DEFAULT 0,repeat_days INTEGER NOT NULL DEFAULT 0,advance_minutes INTEGER NOT NULL DEFAULT 0,prerequisite INTEGER NOT NULL DEFAULT 0,start_at INTEGER NOT NULL DEFAULT 0,end_at INTEGER NOT NULL DEFAULT 0,why TEXT NOT NULL DEFAULT '',scene TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE INDEX task_parent_position ON tasks(parent,position)")
     }
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
@@ -18,12 +18,20 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
             db.execSQL("ALTER TABLE tasks ADD COLUMN advance_minutes INTEGER NOT NULL DEFAULT 0")
         }
         if(oldVersion<3) db.execSQL("ALTER TABLE tasks ADD COLUMN prerequisite INTEGER NOT NULL DEFAULT 0")
+        if(oldVersion<4) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN start_at INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN end_at INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN why TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN scene TEXT NOT NULL DEFAULT ''")
+        }
     }
-    fun all():List<Task> = readableDatabase.rawQuery("SELECT id,parent,title,detail,done,collapsed,reminder,position,priority,category,focus_lock,repeat_days,advance_minutes,prerequisite FROM tasks ORDER BY parent,position,id",null).use { c ->
-        buildList { while(c.moveToNext()) add(Task(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3),c.getInt(4)!=0,c.getInt(5)!=0,c.getLong(6),c.getInt(7),c.getInt(8),c.getString(9),c.getInt(10)!=0,c.getInt(11),c.getInt(12),c.getLong(13))) }
+    fun all():List<Task> = readableDatabase.rawQuery("SELECT id,parent,title,detail,done,collapsed,reminder,position,priority,category,focus_lock,repeat_days,advance_minutes,prerequisite,start_at,end_at,why,scene FROM tasks ORDER BY parent,position,id",null).use { c ->
+        buildList { while(c.moveToNext()) add(Task(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3),c.getInt(4)!=0,c.getInt(5)!=0,c.getLong(6),c.getInt(7),c.getInt(8),c.getString(9),c.getInt(10)!=0,c.getInt(11),c.getInt(12),c.getLong(13),c.getLong(14),c.getLong(15),c.getString(16),c.getString(17))) }
     }
-    fun save(id:Long?, parent:Long,title:String,detail:String,reminder:Long,priority:Int=2,category:String="อื่นๆ",focusLock:Boolean=false,repeat:Int=0,advance:Int=0):Long {
-        val v=ContentValues().apply { put("title",title);put("detail",detail);put("reminder",reminder);put("priority",priority);put("category",category);put("focus_lock",if(focusLock)1 else 0);put("repeat_days",repeat);put("advance_minutes",advance) }
+    fun save(id:Long?, parent:Long,title:String,detail:String,reminder:Long,priority:Int=2,category:String="อื่นๆ",focusLock:Boolean=false,repeat:Int=0,advance:Int=0,start:Long=0,end:Long=0,why:String="",scene:String=""):Long {
+        val ok=start>0&&end>start
+        val v=ContentValues().apply { put("title",title);put("detail",detail);put("reminder",reminder);put("priority",priority);put("category",category);put("focus_lock",if(focusLock)1 else 0);put("repeat_days",repeat);put("advance_minutes",advance)
+            put("start_at",if(ok)start else 0L);put("end_at",if(ok)end else 0L);put("why",why.take(200));put("scene",scene.take(200)) }
         if(id!=null){ require(repeat==0 || all().none{it.prerequisite==id}){"Recurring tasks cannot be prerequisites"}; writableDatabase.update("tasks",v,"id=?",arrayOf(id.toString()));return id }
         v.put("parent",parent); v.put("position",nextPosition(parent))
         return writableDatabase.insertOrThrow("tasks",null,v)
@@ -53,11 +61,24 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
             val cal=java.util.Calendar.getInstance().apply{timeInMillis=t.reminder}
             val now=System.currentTimeMillis()
             do { cal.add(java.util.Calendar.DAY_OF_YEAR,t.repeat) } while(cal.timeInMillis<=now)
-            writableDatabase.update("tasks",ContentValues().apply{put("done",0);put("reminder",cal.timeInMillis)},"id=?",arrayOf(id.toString()))
+            val shift=cal.timeInMillis-t.reminder
+            writableDatabase.update("tasks",ContentValues().apply{put("done",0);put("reminder",cal.timeInMillis);if(t.hasRange()){put("start_at",t.start+shift);put("end_at",t.end+shift)}},"id=?",arrayOf(id.toString()))
         } else flag(id,"done",done)
     }
     fun restoreCompletion(t:Task) {
-        writableDatabase.update("tasks",ContentValues().apply{put("done",if(t.done)1 else 0);put("reminder",t.reminder)},"id=?",arrayOf(t.id.toString()))
+        writableDatabase.update("tasks",ContentValues().apply{put("done",if(t.done)1 else 0);put("reminder",t.reminder);put("start_at",t.start);put("end_at",t.end)},"id=?",arrayOf(t.id.toString()))
+    }
+    /** Moves or resizes the time range. A reminder tied to the old start (at it, or up to a day before) moves with it. */
+    fun setRange(id:Long,start:Long,end:Long,reminder:Long?=null) {
+        val t=all().firstOrNull{it.id==id}?:return
+        val ok=start>0&&end>start
+        val v=ContentValues().apply{put("start_at",if(ok)start else 0L);put("end_at",if(ok)end else 0L)}
+        if(reminder!=null) v.put("reminder",reminder)
+        else if(ok&&t.hasRange()&&t.reminder>0&&t.start-t.reminder in 0L..86400000L) v.put("reminder",t.reminder+(start-t.start))
+        writableDatabase.update("tasks",v,"id=?",arrayOf(id.toString()))
+    }
+    fun setWhy(id:Long,why:String,scene:String) {
+        writableDatabase.update("tasks",ContentValues().apply{put("why",why.take(200));put("scene",scene.take(200))},"id=?",arrayOf(id.toString()))
     }
     fun setPrerequisite(id:Long, prerequisite:Long) {
         require(Dependencies.canLink(all(),id,prerequisite)){"Invalid prerequisite"}
@@ -85,7 +106,7 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
                 while(iter.hasNext()){
                     val o=iter.next();val old=o.optLong("parent");if(old in original && old !in ids)continue
                     val parent=ids[old]?:if(keepExternalParent && old in existing)old else 0L
-                    val id=save(null,parent,o.getString("title").take(1000),o.optString("detail").take(20000),o.optLong("reminder").coerceIn(0L,4102444800000L),o.optInt("priority",2).coerceIn(0,4),o.optString("category","อื่นๆ").take(80),o.optBoolean("focusLock"),o.optInt("repeat").takeIf{it==1||it==7}?:0,o.optInt("advance").coerceIn(0,1440))
+                    val id=save(null,parent,o.getString("title").take(1000),o.optString("detail").take(20000),o.optLong("reminder").coerceIn(0L,4102444800000L),o.optInt("priority",2).coerceIn(0,4),o.optString("category","อื่นๆ").take(80),o.optBoolean("focusLock"),o.optInt("repeat").takeIf{it==1||it==7}?:0,o.optInt("advance").coerceIn(0,1440),o.optLong("start").coerceIn(0L,4102444800000L),o.optLong("end").coerceIn(0L,4102444800000L),o.optString("why").take(200),o.optString("scene").take(200))
                     flag(id,"done",o.optBoolean("done"));flag(id,"collapsed",o.optBoolean("collapsed"));ids[o.getLong("id")]=id;iter.remove()
                 }
                 require(pending.size<before){"Invalid task cycle"}

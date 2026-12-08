@@ -33,6 +33,8 @@ class MainActivity:Activity(){
     private var levels:Segmented?=null
     private val prefs by lazy{getSharedPreferences("settings",MODE_PRIVATE)}
     private val drop=DropMenu()
+    private lateinit var goalView:GoalView
+    private var goal:Goal?=null
     override fun onCreate(state:Bundle?){
         super.onCreate(state);setContentView(R.layout.activity_main)
         store=TaskStore(this);Reminder.channel(this)
@@ -53,6 +55,11 @@ class MainActivity:Activity(){
         findViewById<View>(R.id.tools).menuPress(drop){v,_->tools(v)}
         findViewById<View>(R.id.focus_launch).setOnClickListener{if(focus.taskId>0)focus.controls() else chooseFocus()}
         findViewById<View>(R.id.today).setOnClickListener{dailyOverview()}
+        findViewById<View>(R.id.calendar).setOnClickListener{Haptics.tap(it);startActivity(Intent(this,DayActivity::class.java))}
+        findViewById<View>(R.id.calendar).pressable()
+        goalView=GoalView(this,{editGoal(false)},{v->goalMenu(v)})
+        findViewById<FrameLayout>(R.id.goal_slot).addView(goalView,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
+        loadGoal()
         listOf(R.id.today,R.id.focus_launch,R.id.focus_status).forEach{findViewById<View>(it).pressable()}
         level=prefs.getInt("subLevel",1).coerceIn(0,2)
         prefs.getString("fold","").orEmpty().split(';').forEach{part->val bits=part.split(':');if(bits.size==2)bits[0].toLongOrNull()?.let{overrides[it]=bits[1]=="1"}}
@@ -93,6 +100,23 @@ class MainActivity:Activity(){
             override fun onSwiped(h:RecyclerView.ViewHolder,direction:Int){val p=h.bindingAdapterPosition;if(p in adapter.cards.indices){val task=adapter.cards[p].task;val at=IntArray(2);list.getLocationOnScreen(at);val rect=Rect(at[0],at[1]+h.itemView.top,at[0]+list.width,at[1]+h.itemView.bottom);adapter.notifyItemChanged(p);menu(task,list,rect)}else render()}
         })
         helper.attachToRecyclerView(list)
+        // Scrolling the list down folds the goal card into a strip and hides the overview card. Pulling down at the top unfolds them.
+        list.addOnScrollListener(object:RecyclerView.OnScrollListener(){
+            override fun onScrolled(rv:RecyclerView,dx:Int,dy:Int){
+                if(dy>dp(2))foldHeader(true) else if(dy<0&&!rv.canScrollVertically(-1))foldHeader(false)
+            }
+        })
+        var pullY=-1f
+        list.addOnItemTouchListener(object:RecyclerView.SimpleOnItemTouchListener(){
+            override fun onInterceptTouchEvent(rv:RecyclerView,e:MotionEvent):Boolean{
+                when(e.actionMasked){
+                    MotionEvent.ACTION_DOWN->pullY=e.rawY
+                    MotionEvent.ACTION_MOVE->if(pullY>=0&&goalView.compact&&!rv.canScrollVertically(-1)&&e.rawY-pullY>dp(48)){pullY=-1f;foldHeader(false)}
+                    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->pullY=-1f
+                }
+                return false
+            }
+        })
         adapter.cardDrag={h->helper.startDrag(h)}
         // Tap: half-height sheet. Swipe up on the button: full height.
         val add=findViewById<View>(R.id.add)
@@ -108,6 +132,30 @@ class MainActivity:Activity(){
         findViewById<View>(R.id.filter).menuPress(drop){v,_->drop.show(v,"แสดงงาน",filters.mapIndexed{i,f->DropMenu.Item(f,filterIcons[i])},filter){i->filter=i;prefs.edit().putInt("filter",i).apply();renderAnimated()}}
         adapter.animateNext=true;list.postDelayed({adapter.animateNext=false},900)
         change{}
+    }
+    private fun foldHeader(on:Boolean){
+        if(goalView.compact==on)return
+        goalView.setCompact(on)
+        val over=findViewById<View>(R.id.overview)
+        if(on)over.visibility=View.GONE
+        else{over.visibility=View.VISIBLE;if(!Motion.reduced(this)){over.alpha=0f;over.animate().alpha(1f).setDuration(260).start()}}
+    }
+    private fun loadGoal(){goal=Goal.load(this);goalView.set(goal)}
+    private fun setGoal(g:Goal?){
+        Goal.save(this,g);loadGoal()
+        worker.execute{try{TaskWidget.refresh(this,tasks)}catch(_:Exception){}}
+    }
+    private fun editGoal(endFirst:Boolean){GoalSheet(this,goal,endFirst){g->setGoal(g);Toaster.show(this,"บันทึกเป้าหมายแล้ว")}.open()}
+    private fun goalMenu(anchor:View){
+        val g=goal?:return
+        val items=listOf(DropMenu.Item("แก้ไข",R.drawable.ic_s_edit),DropMenu.Item("เลื่อนวันสิ้นสุด",R.drawable.ic_s_cal),
+            DropMenu.Item(if(g.done)"ยกเลิกว่าสำเร็จ" else "ทำเครื่องหมายว่าสำเร็จ",R.drawable.ic_check),DropMenu.Item("ล้างเป้าหมาย",R.drawable.ic_s_trash,true))
+        drop.show(anchor,"เป้าหมายใหญ่",items,-1){i->when(i){
+            0->editGoal(false)
+            1->editGoal(true)
+            2->{Haptics.confirm(anchor);setGoal(Goal(g.text,g.start,g.end,!g.done))}
+            3->GlassDialog.ask(this,"ล้างเป้าหมายใหญ่",R.drawable.ic_s_trash,"เป้าหมาย "+g.text+" จะหายจากหน้าหลักและ widget งานในรายการไม่ถูกลบ","ล้าง",danger=true){setGoal(null);true}
+        }}
     }
     private fun change(action:()->Unit){worker.execute{try{action();val next=store.all();try{TaskWidget.refresh(this,next)}catch(_:Exception){};runOnUiThread{if(!isDestroyed){tasks=next;loaded=true;render()}}}catch(e:Exception){runOnUiThread{if(!isDestroyed)Toaster.show(this,"บันทึกไม่สำเร็จ")}}}}
     private fun render(){
@@ -149,7 +197,7 @@ class MainActivity:Activity(){
                 if(task==null)Toaster.show(this,"เพิ่ม \""+v.title+"\" แล้ว")
                 null
             }
-        },{sheet=null}).also{it.open()}
+        },{sheet=null},others=tasks).also{it.open()}
     }
     private fun fold(t:Task,open:Boolean){
         overrides[t.id]=open;saveFolds()
@@ -181,7 +229,7 @@ class MainActivity:Activity(){
         val hasKids=tasks.any{it.parent==task.id}
         val keys=ArrayList<String>();val items=ArrayList<DropMenu.Item>()
         fun add(k:String,label:String,icon:Int,danger:Boolean=false){keys.add(k);items.add(DropMenu.Item(label,icon,danger))}
-        if(hasKids)add("flow","ดูขั้นตอนงาน",R.drawable.ic_flow)
+        add("flow",if(hasKids)"ดูขั้นตอนงาน" else "เปิดหน้างาน",R.drawable.ic_flow)
         add("edit","แก้ไข",R.drawable.ic_s_edit)
         add("add","เพิ่มงานย่อย",R.drawable.ic_add_line)
         add("move","ย้ายไปยังงานอื่น",R.drawable.ic_s_move)
@@ -355,10 +403,12 @@ class MainActivity:Activity(){
         super.onActivityResult(request,result,data)
         if(result!=RESULT_OK)return
         val uri=data?.data?:return
-        if(request==20){val snapshot=TaskExtras.export(tasks);worker.execute{try{contentResolver.openOutputStream(uri,"wt")?.use{it.write(snapshot.toByteArray(Charsets.UTF_8))}?:error("No stream");runOnUiThread{Toaster.show(this,"ส่งออกแล้ว")}}catch(e:Exception){runOnUiThread{Toaster.show(this,"ส่งออกไม่สำเร็จ")}}}}
-        if(request==21)change{val raw=contentResolver.openInputStream(uri)?.use{input->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=input.read(buf);if(n<0)break;out.write(buf,0,n);require(out.size()<=5*1024*1024)};out.toString("UTF-8")}?:error("No stream");val ids=store.importTasks(raw);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}}
+        if(request==20){val snapshot=TaskExtras.export(tasks,goal?.json());worker.execute{try{contentResolver.openOutputStream(uri,"wt")?.use{it.write(snapshot.toByteArray(Charsets.UTF_8))}?:error("No stream");runOnUiThread{Toaster.show(this,"ส่งออกแล้ว")}}catch(e:Exception){runOnUiThread{Toaster.show(this,"ส่งออกไม่สำเร็จ")}}}}
+        if(request==21)change{val raw=contentResolver.openInputStream(uri)?.use{input->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=input.read(buf);if(n<0)break;out.write(buf,0,n);require(out.size()<=5*1024*1024)};out.toString("UTF-8")}?:error("No stream");val ids=store.importTasks(raw);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}
+            val g=try{Goal.fromJson(org.json.JSONObject(raw).optJSONObject("goal"))}catch(_:Exception){null}
+            if(g!=null&&Goal.load(this)==null){Goal.save(this,g);runOnUiThread{if(!isDestroyed)loadGoal()}}}
     }
     override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus&&::focus.isInitialized)focus.refresh()}
-    override fun onResume(){super.onResume();if(::focus.isInitialized)focus.resume();if(loaded)change{}}
+    override fun onResume(){super.onResume();if(::focus.isInitialized)focus.resume();if(::goalView.isInitialized)loadGoal();if(loaded)change{}}
     override fun onPause(){drop.dismiss(false);if(::focus.isInitialized)focus.pause();super.onPause()}
 }
