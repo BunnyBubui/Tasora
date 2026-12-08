@@ -75,6 +75,12 @@ class TimeSheet(
     private val mins = NumberPicker(a)
     private val note = a.text("", 13f, a.getColor(R.color.ink))
     private lateinit var save: TextView
+    // v0.12: sleep is a hard block. The range the task already had may be kept as it is.
+    private val guard = Protect.load(a)
+    private val day0 = day0
+    private val keep = if (canClear) intArrayOf(start0, end0) else null
+    private val fix = a.text("", 14f, a.getColor(R.color.on_accent), true)
+    private var refused = false
     private val lengths = listOf(30, 60, 120, 180)
 
     fun open() {
@@ -142,6 +148,15 @@ class TimeSheet(
         note.setLineSpacing(0f, 1.15f)
         note.setPadding(a.px(14), a.px(12), a.px(14), a.px(12))
         panel.body.addView(note, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.px(12) })
+        fix.apply {
+            gravity = Gravity.CENTER
+            background = rounded(a.getColor(R.color.accent), a.pxf(24))
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+            pressable()
+        }
+        panel.body.addView(fix, LinearLayout.LayoutParams(MATCH, a.px(48)).apply { topMargin = a.px(8) })
         if (canClear) panel.body.addView(a.text("ล้างเวลาทำ", 15f, a.getColor(R.color.urgent), true).apply {
             gravity = Gravity.CENTER
             background = rounded(a.getColor(R.color.card), a.pxf(24))
@@ -212,9 +227,24 @@ class TimeSheet(
             c.setTextColor(a.getColor(if (on) R.color.on_accent else R.color.ink))
             c.typeface = if (on) MEDIUM else android.graphics.Typeface.DEFAULT
         }
-        save.alpha = if (ok) 1f else 0.4f
+        val kept = keep != null && day == day0 && s == keep[0] && e == keep[1]
+        val sleep = if (ok && !kept) guard.clash(day, s, e) else 0
+        if (sleep > 0 && !refused) Haptics.reject(note)
+        refused = sleep > 0
+        save.alpha = if (ok && sleep == 0) 1f else 0.4f
         val clash = if (ok) Clock.overlap(others, selfId, day, s, e) else null
+        fix.visibility = View.GONE
         when {
+            sleep > 0 -> {
+                note.text = Protect.refusal(sleep) + " (" + guard.label() + ")"
+                note.setTextColor(a.getColor(R.color.urgent)); note.background = rounded(a.getColor(R.color.urgent_soft), a.pxf(16)); note.visibility = View.VISIBLE
+                guard.suggest(day, s, e)?.let { r ->
+                    fix.text = "ย้ายเป็น " + Clock.hhmm(r[0]) + " ถึง " + Clock.hhmm(r[1])
+                    fix.contentDescription = fix.text
+                    fix.visibility = View.VISIBLE
+                    fix.setOnClickListener { Haptics.confirm(it); s = r[0]; e = r[1]; wheelsFromState(); paint() }
+                }
+            }
             !ok -> {
                 note.text = "เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่มอย่างน้อย 15 นาที และอยู่ในวันเดียวกัน"
                 note.setTextColor(a.getColor(R.color.urgent)); note.background = rounded(a.getColor(R.color.urgent_soft), a.pxf(16)); note.visibility = View.VISIBLE
@@ -229,7 +259,7 @@ class TimeSheet(
     }
 
     private fun commit() {
-        if (e - s < 15) { Haptics.reject(note); return }
+        if (e - s < 15 || refused) { Haptics.reject(note); return }
         Haptics.confirm(save)
         onSave(day, s, e)
         panel.close()

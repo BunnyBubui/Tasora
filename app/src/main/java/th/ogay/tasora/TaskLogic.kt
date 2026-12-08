@@ -96,10 +96,15 @@ object FlowPlan {
 
 /** Checks and writes shared by the home screen and the task page. */
 object TaskSaving {
-    fun problem(tasks: List<Task>, task: Task?, v: TaskSheet.Values): String? {
+    fun problem(tasks: List<Task>, task: Task?, v: TaskSheet.Values, guard: Protect = Protect()): String? {
         if (task != null && v.repeat > 0 && tasks.any { it.prerequisite == task.id }) return "งานที่เป็นเงื่อนไขของงานอื่นไม่สามารถทำซ้ำได้"
         if (v.repeat > 0 && v.reminder == 0L && v.start == 0L) return "งานทำซ้ำต้องกำหนดเวลา"
         if (v.start > 0 && v.end < v.start + 15 * 60000L) return "เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่มอย่างน้อย 15 นาที"
+        // v0.12: sleep is a hard block for new or moved ranges. A range saved before sleep was set may stay as it is.
+        if (v.start > 0 && (task == null || task.start != v.start || task.end != v.end)) {
+            val m = guard.clash(Clock.dayOf(v.start), Clock.minuteOf(v.start), Clock.endMinute(v.start, v.end))
+            if (m > 0) return Protect.refusal(m)
+        }
         return null
     }
 

@@ -4,10 +4,15 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"tasora.db",null,4) {
+class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"tasora.db",null,5) {
     override fun onCreate(db:SQLiteDatabase) {
-        db.execSQL("CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER NOT NULL DEFAULT 0,title TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '',done INTEGER NOT NULL DEFAULT 0,collapsed INTEGER NOT NULL DEFAULT 0,reminder INTEGER NOT NULL DEFAULT 0,position INTEGER NOT NULL DEFAULT 0,priority INTEGER NOT NULL DEFAULT 2,category TEXT NOT NULL DEFAULT 'อื่นๆ',focus_lock INTEGER NOT NULL DEFAULT 0,repeat_days INTEGER NOT NULL DEFAULT 0,advance_minutes INTEGER NOT NULL DEFAULT 0,prerequisite INTEGER NOT NULL DEFAULT 0,start_at INTEGER NOT NULL DEFAULT 0,end_at INTEGER NOT NULL DEFAULT 0,why TEXT NOT NULL DEFAULT '',scene TEXT NOT NULL DEFAULT '')")
+        db.execSQL("CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER NOT NULL DEFAULT 0,title TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '',done INTEGER NOT NULL DEFAULT 0,collapsed INTEGER NOT NULL DEFAULT 0,reminder INTEGER NOT NULL DEFAULT 0,position INTEGER NOT NULL DEFAULT 0,priority INTEGER NOT NULL DEFAULT 2,category TEXT NOT NULL DEFAULT 'อื่นๆ',focus_lock INTEGER NOT NULL DEFAULT 0,repeat_days INTEGER NOT NULL DEFAULT 0,advance_minutes INTEGER NOT NULL DEFAULT 0,prerequisite INTEGER NOT NULL DEFAULT 0,start_at INTEGER NOT NULL DEFAULT 0,end_at INTEGER NOT NULL DEFAULT 0,why TEXT NOT NULL DEFAULT '',scene TEXT NOT NULL DEFAULT '',kind INTEGER NOT NULL DEFAULT 0,all_day INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE INDEX task_parent_position ON tasks(parent,position)")
+        createNotes(db)
+    }
+    private fun createNotes(db:SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id INTEGER NOT NULL DEFAULT 0,title TEXT NOT NULL,scene TEXT NOT NULL DEFAULT '',text TEXT NOT NULL,category TEXT NOT NULL DEFAULT '',repeat INTEGER NOT NULL DEFAULT 0,at INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS note_at ON notes(at)")
     }
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
         if(oldVersion<2) {
@@ -24,6 +29,38 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
             db.execSQL("ALTER TABLE tasks ADD COLUMN why TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE tasks ADD COLUMN scene TEXT NOT NULL DEFAULT ''")
         }
+        if(oldVersion<5) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN kind INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN all_day INTEGER NOT NULL DEFAULT 0")
+            createNotes(db)
+        }
+    }
+
+    // ---------------------------------------------------------------- v0.12 notes after a task is done
+    fun addNote(t:Task,text:String,at:Long):Long = writableDatabase.insertOrThrow("notes",null,ContentValues().apply{
+        put("task_id",t.id);put("title",t.title.take(1000));put("scene",t.scene.take(200));put("text",text.take(300));put("category",t.category.take(80));put("repeat",if(t.repeat>0)1 else 0);put("at",at)})
+    fun notes():List<Note> = readableDatabase.rawQuery("SELECT id,task_id,title,scene,text,category,repeat,at FROM notes ORDER BY at DESC,id DESC",null).use{c->
+        buildList{while(c.moveToNext())add(Note(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3),c.getString(4),c.getString(5),c.getInt(6)!=0,c.getLong(7)))}
+    }
+    fun deleteNote(id:Long){writableDatabase.delete("notes","id=?",arrayOf(id.toString()))}
+    /** Adds notes from a backup, skipping any with the same time and title as one already here. */
+    fun importNotes(a:org.json.JSONArray?):Int {
+        a?:return 0
+        require(a.length()<=20000)
+        val have=notes().map{it.at.toString()+"|"+it.title}.toHashSet()
+        var n=0
+        val db=writableDatabase;db.beginTransaction()
+        try{
+            for(i in 0 until a.length()){
+                val o=a.optJSONObject(i)?:continue
+                val title=o.optString("title").take(1000);val text=o.optString("text").take(300);val at=o.optLong("at")
+                if(title.isBlank()||text.isBlank()||at<=0||!have.add(at.toString()+"|"+title))continue
+                db.insertOrThrow("notes",null,ContentValues().apply{put("task_id",0L);put("title",title);put("scene",o.optString("scene").take(200));put("text",text);put("category",o.optString("category").take(80));put("repeat",if(o.optBoolean("repeat"))1 else 0);put("at",at)})
+                n++
+            }
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+        return n
     }
     fun all():List<Task> = readableDatabase.rawQuery("SELECT id,parent,title,detail,done,collapsed,reminder,position,priority,category,focus_lock,repeat_days,advance_minutes,prerequisite,start_at,end_at,why,scene FROM tasks ORDER BY parent,position,id",null).use { c ->
         buildList { while(c.moveToNext()) add(Task(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3),c.getInt(4)!=0,c.getInt(5)!=0,c.getLong(6),c.getInt(7),c.getInt(8),c.getString(9),c.getInt(10)!=0,c.getInt(11),c.getInt(12),c.getLong(13),c.getLong(14),c.getLong(15),c.getString(16),c.getString(17))) }

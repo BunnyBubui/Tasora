@@ -7,7 +7,7 @@
         <ImageButton android:id="@+id/calendar" style="@style/TasoraIconButton" android:background="@drawable/icon_fill_bg" android:src="@drawable/ic_s_cal" android:contentDescription="มุมมองวัน" android:layout_marginEnd="8dp"/>
         <ImageButton android:id="@+id/tools" style="@style/TasoraIconButton" android:background="@drawable/icon_fill_bg" android:src="@drawable/ic_settings" android:contentDescription="เครื่องมือ"/>
     </LinearLayout>
-    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+    <FrameLayout android:id="@+id/list_host" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
         <androidx.recyclerview.widget.RecyclerView android:id="@+id/tasks" android:layout_width="match_parent" android:layout_height="match_parent" android:clipToPadding="false" android:paddingBottom="8dp"/>
         <FrameLayout android:id="@+id/goal_pin" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="top" android:background="@color/surface" android:paddingTop="6dp" android:paddingBottom="8dp" android:visibility="gone"/>
     </FrameLayout>

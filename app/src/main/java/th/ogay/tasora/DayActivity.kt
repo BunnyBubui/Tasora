@@ -121,7 +121,11 @@ class DayActivity : Activity() {
         line.onTap = { t -> openSheet(t, t.parent, true) }
         line.onToggle = { t -> toggle(t) }
         line.onAdd = { minute -> addAt(minute) }
-        line.onRange = { t, s, e -> change { store.setRange(t.id, Clock.at(day, s), Clock.at(day, e)); store.all().firstOrNull { it.id == t.id }?.let { Reminder.schedule(this, it) } } }
+        line.onRange = { t, s, e ->
+            val m = Protect.load(this).clash(day, s, e)
+            if (m > 0) { Haptics.reject(line); Toaster.show(this, Protect.refusal(m), 96); load() }
+            else change { store.setRange(t.id, Clock.at(day, s), Clock.at(day, e)); store.all().firstOrNull { it.id == t.id }?.let { Reminder.schedule(this, it) } }
+        }
 
         actions = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -280,6 +284,7 @@ class DayActivity : Activity() {
         }
         looseRow.visibility = if (loose.isEmpty()) View.GONE else View.VISIBLE
         val rems = all.filter { !it.hasRange() && it.reminder > 0 && Clock.dayOf(it.reminder) == day }
+        line.guard = Protect.load(this)
         line.set(day, blocksOn(day), rems, Dependencies.blockedIds(all))
         paintActions()
         if (firstLoad) { firstLoad = false; scroll.post { scrollToStart() } }
@@ -303,7 +308,15 @@ class DayActivity : Activity() {
 
     private fun addAt(minute: Int) {
         val s = minute.coerceIn(0, 1380)
-        openSheet(null, 0L, false, Clock.at(day, s), Clock.at(day, minOf(1440, s + 60)))
+        val guard = Protect.load(this)
+        if (guard.clash(day, s, s + 1) > 0) {
+            Haptics.reject(line); Toaster.show(this, "ช่วงนี้กันไว้สำหรับนอน ตั้งเวลางานทับไม่ได้", 96); return
+        }
+        // Stop the new hour where sleep starts, so the sheet does not open on a time it would refuse.
+        var e = minOf(1440, s + 60)
+        guard.sleepPieces(day).filter { it[0] in (s + 1) until e }.minOfOrNull { it[0] }?.let { e = it }
+        if (e - s < 15) { Haptics.reject(line); Toaster.show(this, "ใกล้เวลานอนเกินไป เลือกเวลาที่เร็วกว่านี้", 96); return }
+        openSheet(null, 0L, false, Clock.at(day, s), Clock.at(day, e))
     }
 
     private fun timeFor(t: Task) {
@@ -331,7 +344,7 @@ class DayActivity : Activity() {
     private fun openSheet(task: Task?, parent: Long, full: Boolean, s: Long = 0, e: Long = 0) {
         if (sheet?.isOpen == true) return
         sheet = TaskSheet(this, drop, task, parent, TaskSaving.categories(all), full, { v ->
-            TaskSaving.problem(all, task, v) ?: run {
+            TaskSaving.problem(all, task, v, Protect.load(this)) ?: run {
                 TaskSaving.askNotifications(this, v)
                 change { TaskSaving.write(this, store, task, parent, v) }
                 if (task == null) Toaster.show(this, "เพิ่ม \"" + v.title + "\" แล้ว", 96)
@@ -355,6 +368,8 @@ class DayTimeline(c: Context) : View(c) {
     var onToggle: (Task) -> Unit = {}
     var onAdd: (Int) -> Unit = {}
     var onRange: (Task, Int, Int) -> Unit = { _, _, _ -> }
+    /** v0.12 sleep and meal bands, drawn under the blocks. */
+    var guard: Protect = Protect()
     /** True while a selected block is held, so the scroll view must not take the gesture. */
     var holding = false
         private set
@@ -445,6 +460,7 @@ class DayTimeline(c: Context) : View(c) {
             canvas.drawLine(axisX, y, w, y, paint)
             canvas.drawText(Clock.hhmm(h * 60), context.pxf(12), y + label.textSize * 0.35f, label)
         }
+        drawBands(canvas)
         val today = LocalDate.now()
         val now = Clock.nowMinute()
         rems.forEach { drawRem(canvas, it) }
@@ -479,6 +495,63 @@ class DayTimeline(c: Context) : View(c) {
             canvas.drawRect(axisX, yOf(b.e) - 0.5f, width.toFloat(), yOf(b.e) + 0.5f, paint)
             paint.alpha = 255
         }
+    }
+
+    private val urgentSoft = c.getColor(R.color.urgent_soft)
+    private val cardC = c.getColor(R.color.card)
+    private val moon = c.getDrawable(R.drawable.ic_s_moon)?.mutate()?.apply { setTint(urgent) }
+    private val meal = c.getDrawable(R.drawable.ic_s_meal)?.mutate()?.apply { setTint(muted) }
+
+    /** Sleep: red hatched band. Meals: faint grey band. A night switched off for tonight: dashed outline. */
+    private fun drawBands(canvas: Canvas) {
+        val left = x0
+        val right = width - rightPad
+        val rad = context.pxf(14)
+        fun hatch(top: Float, bottom: Float, fill: Int, stripe: Int, gap: Float, sw: Float) {
+            r.set(left, top, right, bottom)
+            paint.pathEffect = null
+            paint.style = Paint.Style.FILL; paint.color = fill
+            canvas.drawRoundRect(r, rad, rad, paint)
+            canvas.save()
+            val path = android.graphics.Path().apply { addRoundRect(r, rad, rad, android.graphics.Path.Direction.CW) }
+            canvas.clipPath(path)
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = sw; paint.color = stripe
+            var x = left - (bottom - top)
+            while (x < right) { canvas.drawLine(x, bottom, x + (bottom - top), top, paint); x += gap }
+            canvas.restore()
+        }
+        fun tag(icon: android.graphics.drawable.Drawable?, text: String, sub: String?, top: Float, color: Int) {
+            val sz = context.px(14)
+            val x = left + context.pxf(12)
+            val y = top + context.pxf(8)
+            icon?.setBounds(x.toInt(), y.toInt(), x.toInt() + sz, y.toInt() + sz); icon?.draw(canvas)
+            smallP.color = color; smallP.typeface = MEDIUM
+            canvas.drawText(text, x + sz + context.pxf(6), y + sz * 0.85f, smallP)
+            smallP.typeface = null
+            if (sub != null) { smallP.color = muted; canvas.drawText(sub, x + sz + context.pxf(6), y + sz * 0.85f + context.pxf(16), smallP) }
+        }
+        guard.mealPieces().forEachIndexed { i, p ->
+            val top = yOf(p[0]) + 1; val bottom = yOf(p[1]) - 1
+            hatch(top, bottom, Color.argb(140, Color.red(cardC), Color.green(cardC), Color.blue(cardC)), Color.argb(26, Color.red(muted), Color.green(muted), Color.blue(muted)), context.pxf(9), context.pxf(3))
+            if (bottom - top > context.pxf(24)) tag(meal, Protect.mealNames.getOrElse(i) { "กินข้าว" }, null, top, muted)
+        }
+        val real = guard.sleepPieces(day)
+        val all = guard.copy(skip = -1L).sleepPieces(day)
+        for (p in all) {
+            val top = yOf(p[0]) + 1; val bottom = yOf(p[1]) - 1
+            val on = real.any { it[0] == p[0] && it[1] == p[1] }
+            if (on) {
+                hatch(top, bottom, Color.argb(200, Color.red(urgentSoft), Color.green(urgentSoft), Color.blue(urgentSoft)), Color.argb(34, Color.red(urgent), Color.green(urgent), Color.blue(urgent)), context.pxf(12), context.pxf(6))
+                if (bottom - top > context.pxf(28)) tag(moon, guard.label(), if (bottom - top > context.pxf(52)) "ช่วงที่กันไว้ ตั้งเวลางานทับไม่ได้" else null, top, urgent)
+            } else {
+                r.set(left, top, right, bottom)
+                paint.style = Paint.Style.STROKE; paint.strokeWidth = context.pxf(1.5f); paint.color = urgent; paint.alpha = 110; paint.pathEffect = dash
+                canvas.drawRoundRect(r, rad, rad, paint)
+                paint.alpha = 255; paint.pathEffect = null
+                if (bottom - top > context.pxf(28)) tag(moon, "ข้ามคืนนี้ ไม่กันเวลาจนถึง " + Clock.hhmm(guard.sleepEnd), null, top, muted)
+            }
+        }
+        paint.style = Paint.Style.FILL; paint.strokeWidth = 1f
     }
 
     private fun drawRem(canvas: Canvas, t: Task) {

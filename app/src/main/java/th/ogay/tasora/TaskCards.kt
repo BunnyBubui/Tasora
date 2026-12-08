@@ -46,6 +46,8 @@ class TaskCards(
     var dropMenu: DropMenu? = null
     /** False while the list is sorted by priority: the stored order would not show. */
     var sortable = true
+    /** v0.12 sleep, for the red "ซ้อนช่วงนอน" tag. */
+    var guard: Protect = Protect()
     private var children: Map<Long, List<Task>> = emptyMap()
     private var all: List<Task> = emptyList()
     private val upId = View.generateViewId()
@@ -149,6 +151,8 @@ class TaskCards(
             }
             if (!t.done && now >= t.start && now < t.end)
                 wrap.addView(tag(c, "กำลังทำ เหลือ " + Clock.length(((t.end - now + 59999) / 60000).toInt()), color = c.getColor(R.color.accent), pill = c.getColor(R.color.tinted)))
+            val sleep = if (t.done) 0 else guard.clash(t)
+            if (sleep > 0) wrap.addView(tag(c, "ซ้อนช่วงนอน " + Clock.length(sleep), R.drawable.ic_s_moon, c.getColor(R.color.urgent), c.getColor(R.color.urgent_soft)))
         } else if (t.reminder > 0) {
             if (!t.done && t.reminder < now) wrap.addView(tag(c, "เกินกำหนด", R.drawable.ic_s_alert, c.getColor(R.color.urgent)))
             else wrap.addView(tag(c, When.short(t.reminder), R.drawable.ic_s_bell))

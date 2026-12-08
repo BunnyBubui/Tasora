@@ -38,6 +38,7 @@ class MainActivity:Activity(){
     private lateinit var header:View
     private var pinShown=false
     private var goal:Goal?=null
+    private lateinit var resultBar:ResultBar
     override fun onCreate(state:Bundle?){
         super.onCreate(state);setContentView(R.layout.activity_main)
         store=TaskStore(this);Reminder.channel(this)
@@ -116,6 +117,7 @@ class MainActivity:Activity(){
             override fun onScrolled(rv:RecyclerView,dx:Int,dy:Int){syncPin()}
         })
         adapter.cardDrag={h->helper.startDrag(h)}
+        resultBar=ResultBar(this,findViewById(R.id.list_host))
         // Tap: half-height sheet. Swipe up on the button: full height.
         val add=findViewById<View>(R.id.add)
         var addStart=-1f;var swiped=false
@@ -178,6 +180,7 @@ class MainActivity:Activity(){
         }
         header.findViewById<View>(R.id.levels_row).visibility=if(flat)View.GONE else View.VISIBLE
         adapter.blockedIds=Dependencies.blockedIds(tasks)
+        adapter.guard=Protect.load(this)
         adapter.sortable=!prioritySort
         adapter.level=level
         adapter.overrides=HashMap(overrides)
@@ -199,7 +202,7 @@ class MainActivity:Activity(){
         if(sheet?.isOpen==true)return
         drop.dismiss(false)
         sheet=TaskSheet(this,drop,task,parent,TaskSaving.categories(tasks),full,{v->
-            TaskSaving.problem(tasks,task,v)?:run{
+            TaskSaving.problem(tasks,task,v,Protect.load(this))?:run{
                 TaskSaving.askNotifications(this,v)
                 if(task==null&&parent!=0L){overrides[parent]=true;saveFolds()}
                 change{TaskSaving.write(this,store,task,parent,v)}
@@ -331,8 +334,21 @@ class MainActivity:Activity(){
             Toaster.show(this,FlowPlan.blockedMessage(tasks,t));render();return
         }
         if(v)Haptics.confirm(anchor) else Haptics.tick(anchor)
+        if(v&&t.parent==0L)resultBar.show(t){task,at->writeNote(task,at)} else if(!v)resultBar.dismiss(true)
         undo={change{store.restoreCompletion(t);store.all().firstOrNull{it.id==t.id}?.let{Reminder.schedule(this,it)}}}
         change{store.complete(t.id,v);store.all().firstOrNull{it.id==t.id}?.let{Reminder.schedule(this,it)};if(v)runOnUiThread{if(!isDestroyed&&focus.taskId==t.id)focus.stop("เสร็จสิ้น")}}
+    }
+    /** v0.12: the sheet that writes what a finished task gave. */
+    private fun writeNote(t:Task,at:Long){
+        ReflectSheet(this,t,at){text->
+            worker.execute{try{store.addNote(t,text,at);runOnUiThread{if(!isDestroyed)Toaster.show(this,"จดผลแล้ว ดูได้ที่ ย้อนดู")}}catch(_:Exception){runOnUiThread{if(!isDestroyed)Toaster.show(this,"บันทึกไม่สำเร็จ")}}}
+        }.open()
+    }
+    private fun showNotes(){
+        worker.execute{
+            val list=try{store.notes()}catch(_:Exception){emptyList()}
+            runOnUiThread{if(!isDestroyed)HistorySheet(this,list){n->worker.execute{try{store.deleteNote(n.id)}catch(_:Exception){}}}.open()}
+        }
     }
     private fun tools(anchor:View){
         if(focus.isLocked){focus.controls();return}
@@ -343,6 +359,8 @@ class MainActivity:Activity(){
         add(2,"ย้อนกลับล่าสุด",R.drawable.ic_s_undo)
         add(3,"ส่งออก JSON",R.drawable.ic_s_upload)
         add(4,"นำเข้า JSON",R.drawable.ic_s_download)
+        add(9,"ย้อนดู",R.drawable.ic_s_history)
+        add(10,"ช่วงที่กันไว้",R.drawable.ic_s_moon)
         add(5,"ประวัติ Focus",R.drawable.ic_s_clock)
         add(6,"เริ่ม Focus",R.drawable.ic_s_focus)
         add(7,"ภาพรวมวันนี้",R.drawable.ic_s_sun)
@@ -355,6 +373,8 @@ class MainActivity:Activity(){
             3->startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"Tasora-backup.json"),20)
             4->GlassDialog.ask(this,"นำเข้างานจากไฟล์",R.drawable.ic_s_download,"งานในไฟล์จะถูกเพิ่มต่อจากงานเดิม งานเดิมไม่ถูกลบ แต่อาจมีงานซ้ำกัน","เลือกไฟล์"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),21);true}
             5->focus.history()
+            9->showNotes()
+            10->ProtectSheet(this){render()}.open()
             6->chooseFocus()
             7->dailyOverview()
             8->GlassDialog.ask(this,"การล็อกแอป",R.drawable.ic_lock,"เปิดการปักหมุดหน้าจอ (Screen Pinning) ในการตั้งค่าความปลอดภัยของ OPPO แล้วเลือกปักหมุดหน้าจอตอนเริ่ม Focus ถ้ายังไม่ได้ล็อก แอปจะบอกตามจริง\n\nStrict Lock ใช้ได้เฉพาะเมื่อผู้ดูแลอุปกรณ์อนุญาต Tasora ผ่าน Android DPC","เปิดการตั้งค่า",cancel="ปิด"){
@@ -410,8 +430,12 @@ class MainActivity:Activity(){
         super.onActivityResult(request,result,data)
         if(result!=RESULT_OK)return
         val uri=data?.data?:return
-        if(request==20){val snapshot=TaskExtras.export(tasks,goal?.json());worker.execute{try{contentResolver.openOutputStream(uri,"wt")?.use{it.write(snapshot.toByteArray(Charsets.UTF_8))}?:error("No stream");runOnUiThread{Toaster.show(this,"ส่งออกแล้ว")}}catch(e:Exception){runOnUiThread{Toaster.show(this,"ส่งออกไม่สำเร็จ")}}}}
+        if(request==20){val list=tasks;val g=goal?.json();val guard=Protect.load(this).json();worker.execute{try{val snapshot=TaskExtras.export(list,g,store.notes(),guard);contentResolver.openOutputStream(uri,"wt")?.use{it.write(snapshot.toByteArray(Charsets.UTF_8))}?:error("No stream");runOnUiThread{Toaster.show(this,"ส่งออกแล้ว")}}catch(e:Exception){runOnUiThread{Toaster.show(this,"ส่งออกไม่สำเร็จ")}}}}
         if(request==21)change{val raw=contentResolver.openInputStream(uri)?.use{input->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=input.read(buf);if(n<0)break;out.write(buf,0,n);require(out.size()<=5*1024*1024)};out.toString("UTF-8")}?:error("No stream");val ids=store.importTasks(raw);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}
+            val doc=org.json.JSONObject(raw)
+            try{store.importNotes(doc.optJSONArray("notes"))}catch(_:Exception){}
+            val p=Protect.fromJson(doc.optJSONObject("protect"));val here=Protect.load(this)
+            if(p!=null&&!here.sleepOn&&!here.mealsOn)Protect.save(this,p)
             val g=try{Goal.fromJson(org.json.JSONObject(raw).optJSONObject("goal"))}catch(_:Exception){null}
             if(g!=null&&Goal.load(this)==null){Goal.save(this,g);runOnUiThread{if(!isDestroyed)loadGoal()}}}
     }

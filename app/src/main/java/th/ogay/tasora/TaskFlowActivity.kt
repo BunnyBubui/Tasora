@@ -157,7 +157,7 @@ class TaskFlowActivity : Activity() {
     private fun openSheet(task: Task?, parent: Long, full: Boolean) {
         if (sheet?.isOpen == true) return
         sheet = TaskSheet(this, drop, task, parent, TaskSaving.categories(all), full, { v ->
-            TaskSaving.problem(all, task, v) ?: run {
+            TaskSaving.problem(all, task, v, Protect.load(this)) ?: run {
                 TaskSaving.askNotifications(this, v)
                 change({ TaskSaving.write(this, store, task, parent, v) })
                 if (task == null) Toaster.show(this, "เพิ่ม \"" + v.title + "\" แล้ว", 96)
