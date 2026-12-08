@@ -67,7 +67,7 @@ class MainActivity:Activity(){
         goalView=GoalView(this,{editGoal(false)},{v->goalMenu(v)})
         header.findViewById<FrameLayout>(R.id.goal_slot).addView(goalView,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
         loadGoal()
-        listOf(R.id.today,R.id.focus_launch,R.id.focus_status).forEach{header.findViewById<View>(it).pressable()}
+        listOf(R.id.today,R.id.focus_launch).forEach{header.findViewById<View>(it).pressable()}
         level=prefs.getInt("subLevel",1).coerceIn(0,2)
         prefs.getString("fold","").orEmpty().split(';').forEach{part->val bits=part.split(':');if(bits.size==2)bits[0].toLongOrNull()?.let{overrides[it]=bits[1]=="1"}}
         levels=Segmented(this,listOf("ไม่แสดง","1 ชั้น","2 ชั้น"),level,36,18,13f){i->level=i;overrides.clear();saveFolds();renderAnimated()}

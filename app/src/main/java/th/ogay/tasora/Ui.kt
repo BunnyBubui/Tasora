@@ -175,12 +175,15 @@ class LineBar(c: Context, private val trackColor: Int = c.getColor(R.color.line)
     private val box = RectF()
     var value = 0f
         set(v) { field = v.coerceIn(0f, 1f); invalidate() }
+    /** Fill colour; accent unless set (Pomodoro breaks are green). */
+    var color = c.getColor(R.color.accent)
+        set(v) { field = v; invalidate() }
     override fun onDraw(canvas: Canvas) {
         val r = height / 2f
         paint.color = trackColor
         box.set(0f, 0f, width.toFloat(), height.toFloat()); canvas.drawRoundRect(box, r, r, paint)
         if (value > 0f) {
-            paint.color = context.getColor(R.color.accent)
+            paint.color = color
             box.set(0f, 0f, max(height.toFloat(), width * value), height.toFloat()); canvas.drawRoundRect(box, r, r, paint)
         }
     }
