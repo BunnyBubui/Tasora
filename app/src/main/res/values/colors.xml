@@ -12,8 +12,6 @@
     <color name="urgent">#B3261E</color>
     <color name="soft">#F5F7FA</color>
     <color name="stage_active">#9DB6EE</color>
-    <color name="dim">#73000000</color>
-    <color name="shadow">#29141E3C</color>
     <color name="glass_top">#F2FFFFFF</color>
     <color name="glass_bottom">#E6F4F7FC</color>
     <color name="glass_edge">#14101828</color>

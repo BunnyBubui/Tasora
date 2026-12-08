@@ -57,12 +57,13 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
     fun complete(id:Long, done:Boolean) {
         val t=all().firstOrNull{it.id==id}?:return
         require(!done || !Dependencies.blocked(all(),t.id)){"Prerequisite is incomplete"}
-        if(done && t.repeat>0 && t.reminder>0) {
-            val cal=java.util.Calendar.getInstance().apply{timeInMillis=t.reminder}
+        val anchor=if(t.reminder>0)t.reminder else if(t.hasRange())t.start else 0L
+        if(done && t.repeat>0 && anchor>0) {
+            val cal=java.util.Calendar.getInstance().apply{timeInMillis=anchor}
             val now=System.currentTimeMillis()
             do { cal.add(java.util.Calendar.DAY_OF_YEAR,t.repeat) } while(cal.timeInMillis<=now)
-            val shift=cal.timeInMillis-t.reminder
-            writableDatabase.update("tasks",ContentValues().apply{put("done",0);put("reminder",cal.timeInMillis);if(t.hasRange()){put("start_at",t.start+shift);put("end_at",t.end+shift)}},"id=?",arrayOf(id.toString()))
+            val shift=cal.timeInMillis-anchor
+            writableDatabase.update("tasks",ContentValues().apply{put("done",0);if(t.reminder>0)put("reminder",t.reminder+shift);if(t.hasRange()){put("start_at",t.start+shift);put("end_at",t.end+shift)}},"id=?",arrayOf(id.toString()))
         } else flag(id,"done",done)
     }
     fun restoreCompletion(t:Task) {

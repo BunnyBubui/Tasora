@@ -261,7 +261,7 @@ class GoalSheet(private val a: Activity, private val old: Goal?, private val end
         val muted = a.getColor(R.color.muted)
         save = panel.action("บันทึก") { commit() }
         field.apply {
-            hint = "เช่น ส่งธีสิสฉบับสมบูรณ์"
+            hint = "ชื่อเป้าหมายใหญ่"
             setHintTextColor(muted)
             setTextColor(ink)
             textSize = 17f

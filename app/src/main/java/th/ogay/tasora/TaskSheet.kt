@@ -234,11 +234,7 @@ class TaskSheet(
         }
     }
 
-    private fun hideKeyboard() {
-        val f = act.currentFocus ?: return
-        f.clearFocus()
-        (act.getSystemService(Activity.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(f.windowToken, 0)
-    }
+    private fun hideKeyboard() = act.hideKeyboard()
 
     /** The sheet itself: it decides when a vertical drag belongs to it rather than to its children. */
     private inner class SheetFrame : LinearLayout(act) {
@@ -428,7 +424,7 @@ class TaskSheet(
 
         // Title
         titleField.apply {
-            hint = "ชื่องาน เช่น ส่งรายงานบทที่ 2"
+            hint = "ชื่องาน"
             setHintTextColor(muted)
             setTextColor(ink)
             textSize = 17f

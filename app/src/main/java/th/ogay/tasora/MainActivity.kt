@@ -247,7 +247,7 @@ class MainActivity:Activity(){
         }}
     }
     private fun confirmDelete(task:Task){
-        val ids=subtree(task.id)
+        val ids=FlowPlan.descendants(tasks,task.id).map{it.id}.toSet()+task.id
         val more=ids.size-1
         GlassDialog.ask(this,"ลบงานนี้"+(if(more>0)"และงานย่อยทั้งหมด" else ""),R.drawable.ic_s_trash,
             "งาน "+task.title+(if(more>0)" และงานย่อย "+more+" งาน" else "")+" จะถูกลบ กดย้อนกลับล่าสุดในเครื่องมือได้ถ้าเปลี่ยนใจ","ลบ",danger=true){
@@ -315,13 +315,11 @@ class MainActivity:Activity(){
     }
     override fun onDestroy(){focus.dispose();worker.execute{store.close()};worker.shutdown();super.onDestroy()}
 
-    private fun subtree(id:Long):Set<Long>{val result=mutableSetOf(id);var n:Int;do{n=result.size;tasks.filter{it.parent in result}.forEach{result.add(it.id)}}while(n!=result.size);return result}
     private fun toggle(t:Task,v:Boolean){
         val anchor=findViewById<View>(R.id.tasks)
         if(v&&Dependencies.blocked(tasks,t.id)){
             Haptics.reject(anchor)
-            val w=FlowPlan.waitingOn(tasks,t)
-            Toaster.show(this,if(w!=null)"ต้องทำ \""+w.title+"\" ให้เสร็จก่อน" else "ทำงานก่อนหน้าให้เสร็จก่อน");render();return
+            Toaster.show(this,FlowPlan.blockedMessage(tasks,t));render();return
         }
         if(v)Haptics.confirm(anchor) else Haptics.tick(anchor)
         undo={change{store.restoreCompletion(t);store.all().firstOrNull{it.id==t.id}?.let{Reminder.schedule(this,it)}}}

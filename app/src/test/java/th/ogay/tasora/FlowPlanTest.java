@@ -32,6 +32,18 @@ public class FlowPlanTest {
         Task last=all.get(6);
         assertEquals(15L,FlowPlan.waitingOn(all,last).id);
     }
+    @Test public void blockedMessageNamesTheTaskToFinishFirst(){
+        List<Task> all=sample(false);
+        assertEquals("ต้องทำ \"T15\" ให้เสร็จก่อน",FlowPlan.blockedMessage(all,all.get(6)));
+    }
+    @Test public void descendantsCoverEveryLevelOnce(){
+        List<Task> all=sample(false);
+        List<Long> ids=new ArrayList<>();
+        for(Task d:FlowPlan.descendants(all,1)) ids.add(d.id);
+        assertEquals(7,ids.size());
+        assertTrue(ids.contains(141L));
+        assertFalse(ids.contains(1L));
+    }
     @Test public void prerequisiteOutsideSiblingsStaysStageOne(){
         List<Task> all=Arrays.asList(t(1,0,0,false,0),t(2,0,1,false,0),t(21,2,0,false,1));
         List<FlowPlan.Stage> s=FlowPlan.stages(all,2);

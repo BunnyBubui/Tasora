@@ -46,9 +46,9 @@ object Why {
             addView(col, lp(0, WRAP, 1f))
             addView(a.icon(R.drawable.ic_chevron, a.getColor(R.color.muted), 18).apply { rotation = -90f })
         }
-        card.addView(row(R.drawable.ic_s_why, "ทำไม", "Why", why, "ช่วยให้ถึงเป้าหมายใหญ่อย่างไร"), LinearLayout.LayoutParams(MATCH, a.px(56)))
+        card.addView(row(R.drawable.ic_s_why, "ทำไม", "Why", why, "ยังไม่กรอก"), LinearLayout.LayoutParams(MATCH, a.px(56)))
         card.addView(View(a).apply { setBackgroundColor(a.getColor(R.color.line)) }, LinearLayout.LayoutParams(MATCH, a.px(1)).apply { marginStart = a.px(52) })
-        card.addView(row(R.drawable.ic_s_frame, "ภาพปลายทาง", "Final scene", scene, "ชิ้นงานอะไรวางอยู่ตรงหน้าตอนเสร็จ"), LinearLayout.LayoutParams(MATCH, a.px(56)))
+        card.addView(row(R.drawable.ic_s_frame, "ภาพปลายทาง", "Final scene", scene, "ยังไม่กรอก"), LinearLayout.LayoutParams(MATCH, a.px(56)))
         return card
     }
 
@@ -155,11 +155,9 @@ class WhySheet(
         }
         whyField = field("ทำไมต้องทำงานนี้", "Why",
             if (g != null) "งานนี้ช่วยให้ถึง “" + g.text + "” อย่างไร" else "เขียนเหตุผลของงานนี้สั้น ๆ 1 ถึง 2 ประโยค",
-            "เช่น บทนี้ต้องผ่านอาจารย์ก่อน จึงเริ่มบทถัดไปได้", why0)
+            "เหตุผลของงานนี้", why0)
         sceneField = field("ภาพปลายทาง", "Final scene", "ตอนงานนี้เสร็จ มีชิ้นงานแบบไหนวางอยู่ตรงหน้าคุณ",
-            "เช่น ไฟล์ PDF 20 หน้า อ้างอิงครบ เปิดค้างในอีเมลพร้อมกดส่ง", scene0)
-        panel.body.addView(a.text("ไม่บังคับ กด เสร็จ โดยไม่กรอกก็ได้ และกลับมาแก้ที่หน้างานทีหลังได้", 13f, muted),
-            LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(a.px(4), a.px(14), a.px(4), 0) })
+            "ชิ้นงานตอนงานเสร็จ", scene0)
         panel.open()
         val first = if (why0.isBlank()) whyField else if (scene0.isBlank()) sceneField else null
         if (first != null) first.postDelayed({
@@ -210,9 +208,5 @@ class WhySheet(
         return edit
     }
 
-    private fun hideKeyboard() {
-        val f = a.currentFocus ?: return
-        f.clearFocus()
-        (a.getSystemService(Activity.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(f.windowToken, 0)
-    }
+    private fun hideKeyboard() = a.hideKeyboard()
 }

@@ -321,8 +321,7 @@ class DayActivity : Activity() {
     private fun toggle(t: Task) {
         if (!t.done && Dependencies.blocked(all, t.id)) {
             Haptics.reject(line)
-            val w = FlowPlan.waitingOn(all, t)
-            Toaster.show(this, if (w != null) "ต้องทำ \"" + w.title + "\" ให้เสร็จก่อน" else "ทำงานก่อนหน้าให้เสร็จก่อน", 96)
+            Toaster.show(this, FlowPlan.blockedMessage(all, t), 96)
             return
         }
         if (t.done) Haptics.tick(line) else Haptics.confirm(line)

@@ -12,7 +12,6 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.OvershootInterpolator
@@ -34,14 +33,9 @@ import kotlin.math.sqrt
 
 /** Shared easing and haptics. Every animation here is skipped when the system turns animations off. */
 object Motion {
-    val EASE = PathInterpolator(0.32f, 0.72f, 0f, 1f)
     val SPRING = PathInterpolator(0.34f, 1.56f, 0.64f, 1f)
 
     fun reduced(@Suppress("UNUSED_PARAMETER") c: Context): Boolean = !ValueAnimator.areAnimatorsEnabled()
-
-    fun tick(v: View, type: Int = HapticFeedbackConstants.CLOCK_TICK) {
-        v.performHapticFeedback(type)
-    }
 
     /** Damped spring step response, 0 to 1 with overshoot. */
     fun spring(t: Float, zeta: Float, w: Float): Float {
@@ -61,7 +55,7 @@ fun View.pressable(scale: Float = 0.97f, before: ((MotionEvent) -> Boolean)? = n
         }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> if (v.isEnabled && !Motion.reduced(v.context)) {
-                v.animate().scaleX(scale).scaleY(scale).setInterpolator(Motion.EASE).setDuration(140).start()
+                v.animate().scaleX(scale).scaleY(scale).setInterpolator(Curves.EASE).setDuration(140).start()
             }
             MotionEvent.ACTION_UP -> {
                 TapPoint.record(e)

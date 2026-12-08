@@ -18,6 +18,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -87,6 +88,13 @@ fun Context.iconButton(res: Int, tint: Int, label: String, w: Int = 48, h: Int =
         pressable()
     }
 
+/** Drops focus from the current field and hides the keyboard. */
+fun Activity.hideKeyboard() {
+    val f = currentFocus ?: return
+    f.clearFocus()
+    (getSystemService(Activity.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(f.windowToken, 0)
+}
+
 fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
 const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -108,7 +116,6 @@ object When {
     }
     /** "วันนี้ 15:00 ถึง 17:00". */
     fun range(start: Long, end: Long): String = short(start) + " ถึง " + time.format(Date(end))
-    fun hm(at: Long): String = time.format(Date(at))
 }
 
 /** Check circle from the design: an outlined ring, or an accent disc with a check. */

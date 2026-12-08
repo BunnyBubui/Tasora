@@ -70,6 +70,13 @@ object FlowPlan {
         }
     }
 
+    /** What to tell the person when a task cannot be ticked yet. */
+    @JvmStatic
+    fun blockedMessage(all: List<Task>, task: Task): String {
+        val w = waitingOn(all, task)
+        return if (w != null) "ต้องทำ \"" + w.title + "\" ให้เสร็จก่อน" else "ทำงานก่อนหน้าให้เสร็จก่อน"
+    }
+
     /** The first unfinished task in this task's prerequisite chain, for "รอ …". */
     @JvmStatic
     fun waitingOn(all: List<Task>, task: Task): Task? {
@@ -91,7 +98,7 @@ object FlowPlan {
 object TaskSaving {
     fun problem(tasks: List<Task>, task: Task?, v: TaskSheet.Values): String? {
         if (task != null && v.repeat > 0 && tasks.any { it.prerequisite == task.id }) return "งานที่เป็นเงื่อนไขของงานอื่นไม่สามารถทำซ้ำได้"
-        if (v.repeat > 0 && v.reminder == 0L) return "งานทำซ้ำต้องกำหนดเวลา"
+        if (v.repeat > 0 && v.reminder == 0L && v.start == 0L) return "งานทำซ้ำต้องกำหนดเวลา"
         if (v.start > 0 && v.end < v.start + 15 * 60000L) return "เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่มอย่างน้อย 15 นาที"
         return null
     }
