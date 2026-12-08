@@ -59,7 +59,9 @@ class TimeSheet(
     private val others: List<Task>,
     private val canClear: Boolean,
     private val onSave: (LocalDate, Int, Int) -> Unit,
-    private val onClear: () -> Unit = {}
+    private val onClear: () -> Unit = {},
+    /** False for appointments: sleep does not block a time set by someone else. */
+    private val guarded: Boolean = true
 ) {
     private var day = day0
     private var s = start0.coerceIn(0, 1435)
@@ -76,7 +78,7 @@ class TimeSheet(
     private val note = a.text("", 13f, a.getColor(R.color.ink))
     private lateinit var save: TextView
     // v0.12: sleep is a hard block. The range the task already had may be kept as it is.
-    private val guard = Protect.load(a)
+    private val guard = if (guarded) Protect.load(a) else Protect()
     private val day0 = day0
     private val keep = if (canClear) intArrayOf(start0, end0) else null
     private val fix = a.text("", 14f, a.getColor(R.color.on_accent), true)

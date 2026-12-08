@@ -62,13 +62,14 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
         }finally{db.endTransaction()}
         return n
     }
-    fun all():List<Task> = readableDatabase.rawQuery("SELECT id,parent,title,detail,done,collapsed,reminder,position,priority,category,focus_lock,repeat_days,advance_minutes,prerequisite,start_at,end_at,why,scene FROM tasks ORDER BY parent,position,id",null).use { c ->
-        buildList { while(c.moveToNext()) add(Task(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3),c.getInt(4)!=0,c.getInt(5)!=0,c.getLong(6),c.getInt(7),c.getInt(8),c.getString(9),c.getInt(10)!=0,c.getInt(11),c.getInt(12),c.getLong(13),c.getLong(14),c.getLong(15),c.getString(16),c.getString(17))) }
+    fun all():List<Task> = readableDatabase.rawQuery("SELECT id,parent,title,detail,done,collapsed,reminder,position,priority,category,focus_lock,repeat_days,advance_minutes,prerequisite,start_at,end_at,why,scene,kind,all_day FROM tasks ORDER BY parent,position,id",null).use { c ->
+        buildList { while(c.moveToNext()) add(Task(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3),c.getInt(4)!=0,c.getInt(5)!=0,c.getLong(6),c.getInt(7),c.getInt(8),c.getString(9),c.getInt(10)!=0,c.getInt(11),c.getInt(12),c.getLong(13),c.getLong(14),c.getLong(15),c.getString(16),c.getString(17),c.getInt(18),c.getInt(19)!=0)) }
     }
-    fun save(id:Long?, parent:Long,title:String,detail:String,reminder:Long,priority:Int=2,category:String="อื่นๆ",focusLock:Boolean=false,repeat:Int=0,advance:Int=0,start:Long=0,end:Long=0,why:String="",scene:String=""):Long {
+    fun save(id:Long?, parent:Long,title:String,detail:String,reminder:Long,priority:Int=2,category:String="อื่นๆ",focusLock:Boolean=false,repeat:Int=0,advance:Int=0,start:Long=0,end:Long=0,why:String="",scene:String="",kind:Int=0,allDay:Boolean=false):Long {
         val ok=start>0&&end>start
         val v=ContentValues().apply { put("title",title);put("detail",detail);put("reminder",reminder);put("priority",priority);put("category",category);put("focus_lock",if(focusLock)1 else 0);put("repeat_days",repeat);put("advance_minutes",advance)
-            put("start_at",if(ok)start else 0L);put("end_at",if(ok)end else 0L);put("why",why.take(200));put("scene",scene.take(200)) }
+            put("start_at",if(ok)start else 0L);put("end_at",if(ok)end else 0L);put("why",why.take(200));put("scene",scene.take(200))
+            put("kind",if(kind==Task.APPOINTMENT)1 else 0);put("all_day",if(kind==Task.APPOINTMENT&&allDay&&ok)1 else 0) }
         if(id!=null){ require(repeat==0 || all().none{it.prerequisite==id}){"Recurring tasks cannot be prerequisites"}; writableDatabase.update("tasks",v,"id=?",arrayOf(id.toString()));return id }
         v.put("parent",parent); v.put("position",nextPosition(parent))
         return writableDatabase.insertOrThrow("tasks",null,v)
@@ -102,6 +103,23 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
             val shift=cal.timeInMillis-anchor
             writableDatabase.update("tasks",ContentValues().apply{put("done",0);if(t.reminder>0)put("reminder",t.reminder+shift);if(t.hasRange()){put("start_at",t.start+shift);put("end_at",t.end+shift)}},"id=?",arrayOf(id.toString()))
         } else flag(id,"done",done)
+    }
+    /** v0.11: a repeating appointment whose day is over moves to its next date. Returns the ids that moved. */
+    fun rollAppointments(now:Long=System.currentTimeMillis()):List<Long> {
+        val moved=ArrayList<Long>()
+        val today=Clock.startOf(Clock.dayOf(now))
+        for(t in all()){
+            if(!t.isAppointment()||t.repeat<=0||!t.hasRange()||t.end>today)continue
+            val cal=java.util.Calendar.getInstance().apply{timeInMillis=t.start}
+            var shift:Long
+            do {
+                if(t.repeat==365)cal.add(java.util.Calendar.YEAR,1) else cal.add(java.util.Calendar.DAY_OF_YEAR,t.repeat)
+                shift=cal.timeInMillis-t.start
+            } while(t.end+shift<=today)
+            writableDatabase.update("tasks",ContentValues().apply{put("start_at",t.start+shift);put("end_at",t.end+shift);if(t.reminder>0)put("reminder",t.reminder+shift)},"id=?",arrayOf(t.id.toString()))
+            moved.add(t.id)
+        }
+        return moved
     }
     fun restoreCompletion(t:Task) {
         writableDatabase.update("tasks",ContentValues().apply{put("done",if(t.done)1 else 0);put("reminder",t.reminder);put("start_at",t.start);put("end_at",t.end)},"id=?",arrayOf(t.id.toString()))
@@ -144,7 +162,7 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
                 while(iter.hasNext()){
                     val o=iter.next();val old=o.optLong("parent");if(old in original && old !in ids)continue
                     val parent=ids[old]?:if(keepExternalParent && old in existing)old else 0L
-                    val id=save(null,parent,o.getString("title").take(1000),o.optString("detail").take(20000),o.optLong("reminder").coerceIn(0L,4102444800000L),o.optInt("priority",2).coerceIn(0,4),o.optString("category","อื่นๆ").take(80),o.optBoolean("focusLock"),o.optInt("repeat").takeIf{it==1||it==7}?:0,o.optInt("advance").coerceIn(0,1440),o.optLong("start").coerceIn(0L,4102444800000L),o.optLong("end").coerceIn(0L,4102444800000L),o.optString("why").take(200),o.optString("scene").take(200))
+                    val id=save(null,parent,o.getString("title").take(1000),o.optString("detail").take(20000),o.optLong("reminder").coerceIn(0L,4102444800000L),o.optInt("priority",2).coerceIn(0,4),o.optString("category","อื่นๆ").take(80),o.optBoolean("focusLock"),o.optInt("repeat").takeIf{it==1||it==7||it==365}?:0,o.optInt("advance").coerceIn(0,1440),o.optLong("start").coerceIn(0L,4102444800000L),o.optLong("end").coerceIn(0L,4102444800000L),o.optString("why").take(200),o.optString("scene").take(200),o.optInt("kind").coerceIn(0,1),o.optBoolean("allDay"))
                     flag(id,"done",o.optBoolean("done"));flag(id,"collapsed",o.optBoolean("collapsed"));ids[o.getLong("id")]=id;iter.remove()
                 }
                 require(pending.size<before){"Invalid task cycle"}

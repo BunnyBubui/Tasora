@@ -43,6 +43,9 @@ class DayActivity : Activity() {
     private lateinit var week: LinearLayout
     private lateinit var looseBox: LinearLayout
     private lateinit var looseRow: View
+    private lateinit var allDayBox: LinearLayout
+    private lateinit var allDayRow: View
+    private lateinit var doneAction: View
     private lateinit var scroll: ScrollView
     private lateinit var line: DayTimeline
     private lateinit var actions: LinearLayout
@@ -58,7 +61,7 @@ class DayActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         store = TaskStore(this)
-        day = state?.getLong("day")?.takeIf { it != 0L }?.let { LocalDate.ofEpochDay(it) } ?: LocalDate.now()
+        day = (state?.getLong("day") ?: intent.getLongExtra("day", 0L)).takeIf { it != 0L }?.let { LocalDate.ofEpochDay(it) } ?: LocalDate.now()
         val ink = getColor(R.color.ink)
         val muted = getColor(R.color.muted)
         val root = FrameLayout(this).apply { setBackgroundColor(getColor(R.color.surface)) }
@@ -110,6 +113,13 @@ class DayActivity : Activity() {
         loose.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(looseBox) }, lp(0, dp(44), 1f))
         looseRow = loose
         column.addView(loose, LinearLayout.LayoutParams(MATCH, WRAP))
+        // v0.11: all-day appointments sit in their own row above the hours.
+        val allDay = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, 0, dp(6)) }
+        allDay.addView(text("ทั้งวัน", 11f, getColor(R.color.appt), true), lp(dp(56), WRAP))
+        allDayBox = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, dp(16), 0) }
+        allDay.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(allDayBox) }, lp(0, dp(44), 1f))
+        allDayRow = allDay
+        column.addView(allDay, LinearLayout.LayoutParams(MATCH, WRAP))
 
         line = DayTimeline(this)
         scroll = object : ScrollView(this) {
@@ -122,7 +132,7 @@ class DayActivity : Activity() {
         line.onToggle = { t -> toggle(t) }
         line.onAdd = { minute -> addAt(minute) }
         line.onRange = { t, s, e ->
-            val m = Protect.load(this).clash(day, s, e)
+            val m = if (t.isAppointment) 0 else Protect.load(this).clash(day, s, e)
             if (m > 0) { Haptics.reject(line); Toaster.show(this, Protect.refusal(m), 96); load() }
             else change { store.setRange(t.id, Clock.at(day, s), Clock.at(day, e)); store.all().firstOrNull { it.id == t.id }?.let { Reminder.schedule(this, it) } }
         }
@@ -145,7 +155,8 @@ class DayActivity : Activity() {
         }
         actions.addView(action(R.drawable.ic_s_edit, text("แก้ไข", 15f, ink, true)) { line.selectedTask()?.let { openSheet(it, it.parent, true) } }, lp(WRAP, dp(44)))
         doneLabel = text("เสร็จ", 15f, getColor(R.color.accent), true)
-        actions.addView(action(R.drawable.ic_check, doneLabel) { line.selectedTask()?.let { toggle(it) } }, lp(WRAP, dp(44)))
+        doneAction = action(R.drawable.ic_check, doneLabel) { line.selectedTask()?.let { toggle(it) } }
+        actions.addView(doneAction, lp(WRAP, dp(44)))
         root.addView(actions, FrameLayout.LayoutParams(WRAP, dp(48), Gravity.BOTTOM or Gravity.START).apply { leftMargin = dp(16); bottomMargin = dp(28) })
 
         fab = FrameLayout(this).apply {
@@ -230,7 +241,8 @@ class DayActivity : Activity() {
         todayBtn.visibility = if (day == today) View.INVISIBLE else View.VISIBLE
     }
 
-    private fun blocksOn(d: LocalDate) = all.filter { it.hasRange() && Clock.dayOf(it.start) == d }
+    private fun blocksOn(d: LocalDate) = all.filter { it.hasRange() && !it.allDay && Clock.dayOf(it.start) == d }
+    private fun apptsOn(d: LocalDate) = all.filter { it.isAppointment && it.hasRange() && Clock.dayOf(it.start) == d }
 
     private fun render() {
         paintHeader()
@@ -258,10 +270,13 @@ class DayActivity : Activity() {
                     else -> null
                 }
             }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { topMargin = dp(2) })
-            cell.addView(View(this).apply {
-                background = rounded(getColor(R.color.accent), pxf(2))
-                visibility = if (blocksOn(d).isNotEmpty()) View.VISIBLE else View.INVISIBLE
-            }, LinearLayout.LayoutParams(dp(4), dp(4)).apply { topMargin = dp(4) })
+            val dots = LinearLayout(this).apply { gravity = Gravity.CENTER }
+            val work = blocksOn(d).any { !it.isAppointment }
+            val ap = apptsOn(d).isNotEmpty()
+            dots.addView(View(this).apply { background = rounded(getColor(R.color.accent), pxf(2)); visibility = if (work) View.VISIBLE else View.GONE }, LinearLayout.LayoutParams(dp(4), dp(4)))
+            dots.addView(View(this).apply { background = rounded(getColor(R.color.appt), pxf(2)); visibility = if (ap) View.VISIBLE else View.GONE }, LinearLayout.LayoutParams(dp(if (work) 4 else 4), dp(4)).apply { if (work) marginStart = dp(3) })
+            if (!work && !ap) dots.addView(View(this), LinearLayout.LayoutParams(dp(4), dp(4)))
+            cell.addView(dots, LinearLayout.LayoutParams(WRAP, dp(4)).apply { topMargin = dp(4); gravity = Gravity.CENTER_HORIZONTAL })
             week.addView(cell, lp(0, WRAP, 1f))
         }
         // Untimed tasks, today only: top level, not done, no range and no reminder.
@@ -283,6 +298,23 @@ class DayActivity : Activity() {
             }, LinearLayout.LayoutParams(WRAP, dp(36)).apply { marginEnd = dp(8) })
         }
         looseRow.visibility = if (loose.isEmpty()) View.GONE else View.VISIBLE
+        allDayBox.removeAllViews()
+        val whole = apptsOn(day).filter { it.allDay }
+        whole.forEach { t ->
+            allDayBox.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), 0, dp(14), 0)
+                background = rounded(getColor(R.color.appt_soft), pxf(18))
+                addView(icon(R.drawable.ic_s_appt, getColor(R.color.appt), 16))
+                addView(text(t.title, 14f, getColor(R.color.ink), true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = dp(200); setPadding(dp(8), 0, 0, 0) })
+                isClickable = true
+                isFocusable = true
+                contentDescription = "นัดทั้งวัน " + t.title
+                setOnClickListener { Haptics.tap(it); openSheet(t, t.parent, true) }
+                pressable()
+            }, LinearLayout.LayoutParams(WRAP, dp(36)).apply { marginEnd = dp(8) })
+        }
+        allDayRow.visibility = if (whole.isEmpty()) View.GONE else View.VISIBLE
         val rems = all.filter { !it.hasRange() && it.reminder > 0 && Clock.dayOf(it.reminder) == day }
         line.guard = Protect.load(this)
         line.set(day, blocksOn(day), rems, Dependencies.blockedIds(all))
@@ -300,6 +332,7 @@ class DayActivity : Activity() {
         val t = line.selectedTask()
         if (t == null) { actions.visibility = View.GONE; return }
         doneLabel.text = if (t.done) "ยังไม่เสร็จ" else "เสร็จ"
+        doneAction.visibility = if (t.isAppointment) View.GONE else View.VISIBLE
         if (actions.visibility != View.VISIBLE) {
             actions.visibility = View.VISIBLE
             if (!Motion.reduced(this)) { actions.alpha = 0f; actions.scaleX = 0.9f; actions.scaleY = 0.9f; actions.animate().alpha(1f).scaleX(1f).scaleY(1f).setInterpolator(Curves.MENU).setDuration(420).start() }
@@ -332,6 +365,7 @@ class DayActivity : Activity() {
     }
 
     private fun toggle(t: Task) {
+        if (t.isAppointment) { openSheet(t, t.parent, true); return }
         if (!t.done && Dependencies.blocked(all, t.id)) {
             Haptics.reject(line)
             Toaster.show(this, FlowPlan.blockedMessage(all, t), 96)
@@ -589,7 +623,55 @@ class DayTimeline(c: Context) : View(c) {
         }
     }
 
+    private val appt = c.getColor(R.color.appt)
+    private val apptSoft = c.getColor(R.color.appt_soft)
+    private val apptIcon = c.getDrawable(R.drawable.ic_s_appt)?.mutate()?.apply { setTint(appt) }
+
+    /** v0.11: an appointment is a see-through block with a purple edge and no ring. It fades once it is over. */
+    private fun drawAppt(canvas: Canvas, b: Block, today: LocalDate, now: Int) {
+        val t = b.task
+        val rc = b.rect
+        val rad = context.pxf(10)
+        val past = day.isBefore(today) || (day == today && now >= b.e)
+        val sel = t.id == selected
+        val a = if (past) 140 else 255
+        paint.pathEffect = null; paint.style = Paint.Style.FILL; paint.color = apptSoft; paint.alpha = if (past) 120 else 210
+        canvas.drawRoundRect(rc, rad, rad, paint)
+        paint.style = Paint.Style.STROKE; paint.color = appt; paint.alpha = a; paint.strokeWidth = context.pxf(if (sel) 2.5f else 1.5f)
+        canvas.drawRoundRect(rc, rad, rad, paint)
+        paint.alpha = 255
+        canvas.save()
+        canvas.clipRect(rc)
+        val sz = context.px(16)
+        val cy = rc.top + minOf(rc.height() / 2, context.pxf(17))
+        val ix = rc.left + context.pxf(11)
+        apptIcon?.alpha = a
+        apptIcon?.setBounds(ix.toInt(), (cy - sz / 2).toInt(), ix.toInt() + sz, (cy + sz / 2).toInt()); apptIcon?.draw(canvas)
+        val tx = ix + sz + context.pxf(8)
+        titleP.color = ink; titleP.alpha = a; titleP.isStrikeThruText = false
+        canvas.drawText(TextUtils.ellipsize(t.title, titleP, rc.right - tx - context.pxf(8), TextUtils.TruncateAt.END).toString(), tx, cy + titleP.textSize * 0.35f, titleP)
+        titleP.alpha = 255
+        if (rc.height() >= context.pxf(52) && rc.width() >= context.pxf(150)) {
+            val time = "นัด " + Clock.hhmm(b.s) + " ถึง " + Clock.hhmm(b.e)
+            smallP.color = if (past) muted else appt
+            canvas.drawText(time, tx, cy + context.pxf(19), smallP)
+            if (day == today && now in b.s until b.e) {
+                smallP.typeface = MEDIUM
+                canvas.drawText("ถึงเวลานัดแล้ว", tx + smallP.measureText(time) + context.pxf(8), cy + context.pxf(19), smallP)
+                smallP.typeface = null
+            }
+        }
+        canvas.restore()
+        if (sel) {
+            paint.style = Paint.Style.FILL; paint.color = appt
+            val hw = context.pxf(14)
+            r.set(rc.centerX() - hw, rc.top - context.pxf(3), rc.centerX() + hw, rc.top + context.pxf(3)); canvas.drawRoundRect(r, r.height(), r.height(), paint)
+            r.set(rc.centerX() - hw, rc.bottom - context.pxf(3), rc.centerX() + hw, rc.bottom + context.pxf(3)); canvas.drawRoundRect(r, r.height(), r.height(), paint)
+        }
+    }
+
     private fun drawBlock(canvas: Canvas, b: Block, today: LocalDate, now: Int) {
+        if (b.task.isAppointment) { drawAppt(canvas, b, today, now); return }
         val t = b.task
         val st = stateOf(b, today, now)
         val sel = t.id == selected
@@ -765,7 +847,7 @@ class DayTimeline(c: Context) : View(c) {
         val b = hitBlock(x, y)
         if (b != null) {
             val ringHit = x < b.rect.left + context.pxf(36) && y < b.rect.top + context.pxf(36)
-            if (ringHit) { onToggle(b.task); return }
+            if (ringHit && !b.task.isAppointment) { onToggle(b.task); return }
             Haptics.tap(this)
             if (b.task.id == selected) onTap(b.task) else select(b.task.id)
             return

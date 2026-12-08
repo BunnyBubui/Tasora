@@ -19,7 +19,7 @@ class TaskWidget:AppWidgetProvider(){
         const val MIDNIGHT="th.ogay.tasora.WIDGET_MIDNIGHT"
         fun refresh(context:Context,snapshot:List<Task>?=null){
             val manager=AppWidgetManager.getInstance(context);val ids=manager.getAppWidgetIds(ComponentName(context,TaskWidget::class.java));if(ids.isEmpty())return
-            val tasks=snapshot?:TaskStore(context).use{it.all()};val pending=tasks.filter{!it.done}.sortedWith(compareBy<Task>{it.priority}.thenBy{if(it.reminder>0)it.reminder else Long.MAX_VALUE})
+            val tasks=snapshot?:TaskStore(context).use{it.all()};val pending=tasks.filter{!it.done&&!it.isAppointment}.sortedWith(compareBy<Task>{it.priority}.thenBy{if(it.reminder>0)it.reminder else Long.MAX_VALUE})
             val v=RemoteViews(context.packageName,R.layout.task_widget)
             v.setTextViewText(R.id.widget_summary,"เหลือ "+pending.size+" งาน")
             v.setTextViewText(R.id.widget_tasks,pending.take(3).joinToString("\n"){"P"+it.priority+"  "+it.title}.ifBlank{"ไม่มีงานค้าง"})

@@ -18,4 +18,8 @@
     <color name="shade">#47000000</color>
     <color name="shade_dialog">#80000000</color>
     <color name="urgent_soft">#3A2422</color>
+    <color name="appt">#B9A0FF</color>
+    <color name="appt_soft">#2C2342</color>
+    <color name="brk">#7FD6A8</color>
+    <color name="brk_soft">#1F3329</color>
 </resources>

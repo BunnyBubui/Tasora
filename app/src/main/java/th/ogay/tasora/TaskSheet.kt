@@ -51,7 +51,8 @@ class TaskSheet(
     class Values(
         val title: String, val detail: String, val reminder: Long, val priority: Int,
         val category: String, val lock: Boolean, val repeat: Int, val advance: Int,
-        val start: Long = 0, val end: Long = 0, val why: String = "", val scene: String = ""
+        val start: Long = 0, val end: Long = 0, val why: String = "", val scene: String = "",
+        val kind: Int = Task.TASK, val allDay: Boolean = false
     )
 
     private enum class Snap { FULL, HALF, CLOSED }
@@ -93,14 +94,36 @@ class TaskSheet(
     private var whenIndex = if (rangeStart > 0 && reminder == rangeStart) 5 else if (reminder > 0) 4 else 0
     private var priority = task?.priority ?: 2
     private var category = task?.category ?: "อื่นๆ"
-    private var repeatIndex = if (task?.repeat == 1) 1 else if (task?.repeat == 7) 2 else 0
+    private var repeatIndex = when (task?.repeat) { 1 -> 1; 7 -> 2; 365 -> 3; else -> 0 }
     private var advanceIndex = listOf(0, 15, 60, 1440).indexOf(task?.advance ?: 0).coerceAtLeast(0)
     private var lock = task?.focusLock ?: false
 
     private val names = listOf("P0 ด่วนที่สุด", "P1 สูง", "P2 ปกติ", "P3 ต่ำ", "P4 ภายหลัง")
-    private val repeats = listOf("ไม่ทำซ้ำ", "ทุกวัน", "ทุกสัปดาห์")
+    private val repeats = listOf("ไม่ทำซ้ำ", "ทุกวัน", "ทุกสัปดาห์", "ทุกปี")
+    private val repeatDays = listOf(0, 1, 7, 365)
     private val advances = listOf("เมื่อถึงเวลา", "ก่อน 15 นาที", "ก่อน 1 ชั่วโมง", "ก่อน 1 วัน")
-    private val heading = if (task != null) "แก้ไขงาน" else if (parent != 0L) "งานย่อยใหม่" else "งานใหม่"
+    private val parentId = parent
+
+    // v0.11: a top-level item can be a task or an appointment. Parts that only a task has fold away.
+    private var kind = task?.kind ?: Task.TASK
+    private var allDay = task?.allDay ?: false
+    private val canBeAppt = topLevel && (task == null || (others.none { it.parent == task.id } && others.none { it.prerequisite == task.id }))
+    private val taskOnly = ArrayList<View>()
+    private val apptOnly = ArrayList<View>()
+    private lateinit var headingText: TextView
+    private lateinit var rangeLabel: TextView
+    private lateinit var hintText: TextView
+    private lateinit var repValue: TextView
+    private lateinit var advValue: TextView
+    private lateinit var allDaySwitch: ToggleSwitch
+    private val apptWhen = act.text("", 13f, act.getColor(R.color.appt), true)
+    private val appt: Boolean get() = kind == Task.APPOINTMENT
+    private fun heading(): String = when {
+        appt -> if (task != null) "แก้ไขนัด" else "นัดใหม่"
+        task != null -> "แก้ไขงาน"
+        parentId != 0L -> "งานย่อยใหม่"
+        else -> "งานใหม่"
+    }
 
     val isOpen: Boolean get() = layer.parent != null && snap != Snap.CLOSED
 
@@ -391,10 +414,11 @@ class TaskSheet(
         grab.addView(handle, LinearLayout.LayoutParams(dp(36), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6) })
         val header = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(c.iconButton(R.drawable.ic_close, ink, "ปิด").apply { setOnClickListener { close() } })
-        header.addView(c.text(heading, 18f, ink, true).apply {
+        headingText = c.text(heading(), 18f, ink, true).apply {
             gravity = Gravity.CENTER
             isFocusable = true
-        }, lp(0, WRAP, 1f))
+        }
+        header.addView(headingText, lp(0, WRAP, 1f))
         header.addView(c.text("บันทึก", 15f, c.getColor(R.color.on_accent), true).apply {
             gravity = Gravity.CENTER
             background = rounded(accent, c.pxf(20))
@@ -446,18 +470,41 @@ class TaskSheet(
         form.addView(titleField, LinearLayout.LayoutParams(MATCH, dp(56)))
         errorText.visibility = View.GONE
         form.addView(errorText, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(18), dp(6), 0, 0) })
+        if (canBeAppt) form.addView(Segmented(c, listOf("งาน", "นัด"), kind, 40, 20, 15f,
+            listOf("งาน ต้องลงมือทำแล้วติ๊กเมื่อเสร็จ", "นัด แค่ต้องไปให้ถึงตามเวลา"),
+            pillColor = { i -> c.getColor(if (i == 1) R.color.appt else R.color.accent) }) { i -> setKind(i) },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
 
         if (topLevel) {
-            form.addView(label("ทำไม และภาพปลายทาง", 16))
+            val whyLabel = label("ทำไม และภาพปลายทาง", 16)
+            form.addView(whyLabel)
             form.addView(whyBox, LinearLayout.LayoutParams(MATCH, WRAP))
+            taskOnly.add(whyLabel); taskOnly.add(whyBox)
             paintWhy()
         }
-        form.addView(label("เวลาทำ", 16))
+        rangeLabel = label("เวลาทำ", 16)
+        form.addView(rangeLabel)
         form.addView(rangeBox, LinearLayout.LayoutParams(MATCH, WRAP))
+        allDaySwitch = ToggleSwitch(c, allDay)
+        val allDayRow = LinearLayout(c).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), 0, dp(16), 0)
+            background = rounded(card, c.pxf(20))
+            isClickable = true
+            isFocusable = true
+            addView(c.text("ทั้งวัน", 15f, ink), lp(0, WRAP, 1f))
+            addView(allDaySwitch)
+            setOnClickListener { setAllDay(!allDay); Haptics.toggle(this, allDay) }
+        }
+        form.addView(allDayRow, LinearLayout.LayoutParams(MATCH, dp(52)).apply { topMargin = dp(8) })
+        form.addView(apptWhen, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), dp(10), dp(4), 0) })
+        apptOnly.add(allDayRow); apptOnly.add(apptWhen)
         paintRange()
 
         // Reminder chips. "ไม่ตั้ง" replaces the old clear-reminder button.
-        form.addView(label("แจ้งเตือน"))
+        val whenLabel = label("แจ้งเตือน")
+        form.addView(whenLabel)
+        taskOnly.add(whenLabel)
         val wrap = WrapLayout(c, dp(8))
         listOf("ไม่ตั้ง", "อีก 1 ชม.", "เย็นนี้ 18:00", "พรุ่งนี้ 09:00", "เลือกวันเวลา", "ตอนเริ่มงาน").forEachIndexed { i, t ->
             val chip = c.text(t, 14f, ink).apply {
@@ -475,6 +522,7 @@ class TaskSheet(
         }
         form.addView(wrap, LinearLayout.LayoutParams(MATCH, WRAP))
         form.addView(whenText, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), dp(8), 0, 0) })
+        taskOnly.add(wrap); taskOnly.add(whenText)
         paintWhen()
 
         // Priority: segmented control with a sliding pill.
@@ -483,11 +531,13 @@ class TaskSheet(
         prioRow.addView(prioName)
         form.addView(prioRow, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), dp(18), dp(4), dp(8)) })
         prioName.text = names[priority]
-        form.addView(Segmented(c, (0..4).map { "P$it" }, priority, 40, 20, 14f, names,
+        val prioSeg = Segmented(c, (0..4).map { "P$it" }, priority, 40, 20, 14f, names,
             pillColor = { i -> c.getColor(if (i == 0) R.color.urgent else R.color.accent) }) { i ->
             priority = i
             prioName.text = names[i]
-        }, LinearLayout.LayoutParams(MATCH, WRAP))
+        }
+        form.addView(prioSeg, LinearLayout.LayoutParams(MATCH, WRAP))
+        taskOnly.add(prioRow); taskOnly.add(prioSeg)
 
         // Hint row, only below full height.
         hint.apply {
@@ -496,7 +546,8 @@ class TaskSheet(
             isFocusable = true
             setOnClickListener { settle(Snap.FULL) }
             addView(c.icon(R.drawable.ic_chevron, muted, 18).apply { rotation = 180f })
-            addView(c.text("ปัดขึ้นเพื่อใส่รายละเอียด หมวดหมู่ และ Focus", 13f, muted).apply { setPadding(dp(6), 0, 0, 0) })
+            hintText = c.text("", 13f, muted).apply { setPadding(dp(6), 0, 0, 0) }
+            addView(hintText)
         }
         form.addView(hint, LinearLayout.LayoutParams(MATCH, dp(48)).apply { topMargin = dp(10) })
 
@@ -527,8 +578,8 @@ class TaskSheet(
         }
         fun rule() = View(c).apply { setBackgroundColor(line) }
         val catValue = c.text(category, 15f, muted)
-        val repValue = c.text(repeats[repeatIndex], 15f, muted)
-        val advValue = c.text(advances[advanceIndex], 15f, muted)
+        repValue = c.text(repeats[repeatIndex], 15f, muted)
+        advValue = c.text(advances[advanceIndex], 15f, muted)
         fun option(name: String, value: TextView, open: (View) -> Unit): View = LinearLayout(c).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(18), 0, dp(14), 0)
@@ -559,13 +610,15 @@ class TaskSheet(
         }, LinearLayout.LayoutParams(MATCH, dp(56)))
         group.addView(rule(), LinearLayout.LayoutParams(MATCH, dp(1)))
         group.addView(option("ทำซ้ำ", repValue) { row ->
-            menuFrom(row, "การทำซ้ำ", repeats.map { DropMenu.Item(it, R.drawable.ic_s_repeat) }, repeatIndex) { i -> repeatIndex = i; repValue.text = repeats[i] }
+            val list = if (appt) repeats else repeats.take(3)
+            menuFrom(row, "การทำซ้ำ", list.map { DropMenu.Item(it, R.drawable.ic_s_repeat) }, repeatIndex) { i -> repeatIndex = i; repValue.text = repeats[i]; paintApptWhen() }
         }, LinearLayout.LayoutParams(MATCH, dp(56)))
         group.addView(rule(), LinearLayout.LayoutParams(MATCH, dp(1)))
         group.addView(option("เตือนล่วงหน้า", advValue) { row ->
-            menuFrom(row, "การเตือนล่วงหน้า", advances.map { DropMenu.Item(it, R.drawable.ic_s_clock) }, advanceIndex) { i -> advanceIndex = i; advValue.text = advances[i] }
+            menuFrom(row, "การเตือนล่วงหน้า", advances.map { DropMenu.Item(it, R.drawable.ic_s_clock) }, advanceIndex) { i -> advanceIndex = i; advValue.text = advances[i]; paintApptWhen() }
         }, LinearLayout.LayoutParams(MATCH, dp(56)))
-        group.addView(rule(), LinearLayout.LayoutParams(MATCH, dp(1)))
+        val lockRule = rule()
+        group.addView(lockRule, LinearLayout.LayoutParams(MATCH, dp(1)))
         lockSwitch = ToggleSwitch(c, lock)
         val lockRow = LinearLayout(c).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -585,6 +638,70 @@ class TaskSheet(
         }
         group.addView(lockRow, LinearLayout.LayoutParams(MATCH, dp(60)))
         form.addView(group, LinearLayout.LayoutParams(MATCH, WRAP))
+        taskOnly.add(lockRule); taskOnly.add(lockRow)
+        applyKind(false)
+    }
+
+    // ---------------------------------------------------------------- v0.11 task or appointment
+
+    private fun setKind(i: Int) {
+        if (i == kind) return
+        kind = i
+        hideKeyboard()
+        if (appt) {
+            if (rangeStart == 0L) {
+                val s = minOf(1380, (Clock.nowMinute() / 60 + 1) * 60)
+                val d = java.time.LocalDate.now()
+                rangeStart = Clock.at(d, s); rangeEnd = Clock.at(d, s + 60)
+            }
+            if (task == null || task.kind != Task.APPOINTMENT) { advanceIndex = if (allDay) 0 else 2; advValue.text = advances[advanceIndex] }
+        } else {
+            if (repeatIndex == 3) { repeatIndex = 0; repValue.text = repeats[0] }
+            if (allDay) { allDay = false; allDaySwitch.set(false, false); rangeStart = 0L; rangeEnd = 0L }
+        }
+        applyKind(true)
+    }
+
+    private fun setAllDay(on: Boolean) {
+        allDay = on
+        allDaySwitch.set(on, true)
+        val d = if (rangeStart > 0) Clock.dayOf(rangeStart) else java.time.LocalDate.now()
+        if (on) { rangeStart = Clock.startOf(d); rangeEnd = Clock.startOf(d.plusDays(1)); advanceIndex = 0 }
+        else {
+            val s = if (d == java.time.LocalDate.now()) minOf(1380, (Clock.nowMinute() / 60 + 1) * 60) else 9 * 60
+            rangeStart = Clock.at(d, s); rangeEnd = Clock.at(d, s + 60); advanceIndex = 2
+        }
+        advValue.text = advances[advanceIndex]
+        paintRange()
+        paintApptWhen()
+    }
+
+    private fun applyKind(animate: Boolean) {
+        headingText.text = heading()
+        rangeLabel.text = if (appt) "เวลานัด" else "เวลาทำ"
+        hintText.text = if (appt) "ปัดขึ้นเพื่อใส่รายละเอียด หมวดหมู่ และการทำซ้ำ" else "ปัดขึ้นเพื่อใส่รายละเอียด หมวดหมู่ และ Focus"
+        titleField.hint = if (appt) "ชื่อนัด" else "ชื่องาน"
+        fun show(v: View, on: Boolean) {
+            if ((v.visibility == View.VISIBLE) == on) return
+            if (!animate || Motion.reduced(act)) { v.visibility = if (on) View.VISIBLE else View.GONE; return }
+            if (on) { v.visibility = View.VISIBLE; v.alpha = 0f; v.translationY = -act.pxf(6); v.animate().alpha(1f).translationY(0f).setInterpolator(Curves.MENU).setDuration(360).start() }
+            else v.animate().alpha(0f).setDuration(140).withEndAction { v.visibility = View.GONE; v.alpha = 1f }.start()
+        }
+        taskOnly.forEach { show(it, !appt) }
+        apptOnly.forEach { show(it, appt) }
+        if (animate) Haptics.tick(titleField)
+        paintRange()
+        paintWhen()
+        paintApptWhen()
+    }
+
+    private fun apptReminder(): Long = if (rangeStart <= 0) 0L else if (allDay) Clock.at(Clock.dayOf(rangeStart), 8 * 60) else rangeStart
+
+    private fun paintApptWhen() {
+        if (!appt) return
+        val r = apptReminder()
+        val at = r - listOf(0, 15, 60, 1440)[advanceIndex] * 60000L
+        apptWhen.text = if (r <= 0) "ยังไม่มีเวลานัด" else "จะเตือน " + When.short(at) + if (repeatIndex > 0) "  " + repeats[repeatIndex] else ""
     }
 
     private fun typeCategory(done: (String) -> Unit) {
@@ -635,10 +752,10 @@ class TaskSheet(
             val s = Clock.minuteOf(rangeStart)
             val e = Clock.endMinute(rangeStart, rangeEnd)
             col.addView(c.text(Clock.dayLabel(d), 13f, c.getColor(R.color.muted)))
-            col.addView(c.text(Clock.hhmm(s) + " ถึง " + Clock.hhmm(e), 20f, c.getColor(R.color.ink), true))
+            col.addView(c.text(if (appt && allDay) "ทั้งวัน" else Clock.hhmm(s) + " ถึง " + Clock.hhmm(e), 20f, c.getColor(R.color.ink), true))
             row.addView(col, lp(0, WRAP, 1f))
-            row.addView(c.text(Clock.length(e - s), 13f, c.getColor(R.color.accent), true).apply {
-                gravity = Gravity.CENTER; setPadding(dp(10), 0, dp(10), 0); background = rounded(c.getColor(R.color.tinted), c.pxf(14))
+            if (!(appt && allDay)) row.addView(c.text(Clock.length(e - s), 13f, c.getColor(if (appt) R.color.appt else R.color.accent), true).apply {
+                gravity = Gravity.CENTER; setPadding(dp(10), 0, dp(10), 0); background = rounded(c.getColor(if (appt) R.color.appt_soft else R.color.tinted), c.pxf(14))
             }, lp(WRAP, dp(28)))
             row.contentDescription = "เวลาทำ " + Clock.dayLabel(d) + " " + Clock.hhmm(s) + " ถึง " + Clock.hhmm(e)
         } else {
@@ -653,11 +770,20 @@ class TaskSheet(
 
     private fun chooseRange() {
         hideKeyboard()
+        if (appt && allDay) {
+            val d0 = if (rangeStart > 0) Clock.dayOf(rangeStart) else java.time.LocalDate.now()
+            DatePickerDialog(act, { _, y, m, dd ->
+                val d = java.time.LocalDate.of(y, m + 1, dd)
+                rangeStart = Clock.startOf(d); rangeEnd = Clock.startOf(d.plusDays(1))
+                paintRange(); paintApptWhen()
+            }, d0.year, d0.monthValue - 1, d0.dayOfMonth).show()
+            return
+        }
         val had = rangeStart > 0
         val day = if (had) Clock.dayOf(rangeStart) else java.time.LocalDate.now()
         val s0 = if (had) Clock.minuteOf(rangeStart) else minOf(1380, (Clock.nowMinute() / 30 + 1) * 30)
         val e0 = if (had) Clock.endMinute(rangeStart, rangeEnd) else s0 + 60
-        TimeSheet(act, titleField.text.toString().trim(), priority, day, s0, e0, task?.id ?: -1L, others, had, { d, s, e ->
+        TimeSheet(act, titleField.text.toString().trim(), priority, day, s0, e0, task?.id ?: -1L, others, had && !appt, { d, s, e ->
             val wasTied = whenIndex == 5
             rangeStart = Clock.at(d, s)
             rangeEnd = Clock.at(d, e)
@@ -665,13 +791,14 @@ class TaskSheet(
             if (wasTied || (!had && whenIndex == 0)) { reminder = rangeStart; whenIndex = 5 }
             paintRange()
             paintWhen()
+            paintApptWhen()
         }, {
             rangeStart = 0L
             rangeEnd = 0L
             if (whenIndex == 5) { whenIndex = 0; reminder = 0L }
             paintRange()
             paintWhen()
-        }).open()
+        }, guarded = !appt).open()
     }
 
     // ---------------------------------------------------------------- reminder chips
@@ -752,9 +879,13 @@ class TaskSheet(
             if (snap == Snap.FULL) body.smoothScrollTo(0, 0)
             return
         }
-        val values = Values(
+        val values = if (appt) Values(
+            name, detailField.text.toString().trim(), apptReminder(), task?.priority ?: 2,
+            category.ifBlank { "อื่นๆ" }.take(80), false, repeatDays[repeatIndex], listOf(0, 15, 60, 1440)[advanceIndex],
+            rangeStart, rangeEnd, task?.why.orEmpty(), task?.scene.orEmpty(), Task.APPOINTMENT, allDay
+        ) else Values(
             name, detailField.text.toString().trim(), if (whenIndex == 0) 0L else reminder, priority,
-            category.ifBlank { "อื่นๆ" }.take(80), lock, listOf(0, 1, 7)[repeatIndex], listOf(0, 15, 60, 1440)[advanceIndex],
+            category.ifBlank { "อื่นๆ" }.take(80), lock, repeatDays[repeatIndex.coerceAtMost(2)], listOf(0, 15, 60, 1440)[advanceIndex],
             rangeStart, rangeEnd, if (topLevel) why else task?.why.orEmpty(), if (topLevel) scene else task?.scene.orEmpty()
         )
         val problem = onSave(values)

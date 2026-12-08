@@ -167,14 +167,17 @@ class MainActivity:Activity(){
             3->GlassDialog.ask(this,"ล้างเป้าหมายใหญ่",R.drawable.ic_s_trash,"เป้าหมาย "+g.text+" จะหายจากหน้าหลักและ widget งานในรายการไม่ถูกลบ","ล้าง",danger=true){setGoal(null);true}
         }}
     }
-    private fun change(action:()->Unit){worker.execute{try{action();val next=store.all();try{TaskWidget.refresh(this,next)}catch(_:Exception){};runOnUiThread{if(!isDestroyed){tasks=next;loaded=true;render()}}}catch(e:Exception){runOnUiThread{if(!isDestroyed)Toaster.show(this,"บันทึกไม่สำเร็จ")}}}}
+    private fun change(action:()->Unit){worker.execute{try{action();store.rollAppointments().forEach{id->store.all().firstOrNull{it.id==id}?.let{Reminder.schedule(this,it)}};val next=store.all();try{TaskWidget.refresh(this,next)}catch(_:Exception){};runOnUiThread{if(!isDestroyed){tasks=next;loaded=true;render()}}}catch(e:Exception){runOnUiThread{if(!isDestroyed)Toaster.show(this,"บันทึกไม่สำเร็จ")}}}}
+    /** v0.11: a one-off appointment leaves the home list once its day is over. It stays in the day view. */
+    private fun gone(t:Task):Boolean=t.isAppointment&&t.hasRange()&&t.end<=Clock.startOf(java.time.LocalDate.now())
     private fun render(){
+        val visible=tasks.filter{!gone(it)}
         val flat=filter!=0||query.isNotBlank()||category.isNotBlank()
         val cards=if(!flat){
             val order=if(prioritySort)compareBy<Task>({it.priority},{it.position},{it.id}) else compareBy<Task>({it.position},{it.id})
-            tasks.filter{it.parent==0L}.sortedWith(order).map{TaskCards.Card(it,true)}
+            visible.filter{it.parent==0L}.sortedWith(order).map{TaskCards.Card(it,true)}
         }else{
-            val matched=tasks.filter{t->(query.isBlank()||t.title.contains(query,true)||t.detail.contains(query,true))&&(category.isBlank()||t.category==category)}
+            val matched=visible.filter{t->(query.isBlank()||t.title.contains(query,true)||t.detail.contains(query,true))&&(category.isBlank()||t.category==category)}
             val rows=TaskTree.flatten(matched,if(filter==0)1 else filter,prioritySort).let{list->if(filter==0) list+TaskTree.flatten(matched,2,prioritySort) else list}
             rows.map{it.task}.distinctBy{it.id}.map{TaskCards.Card(it,false)}
         }
@@ -187,13 +190,50 @@ class MainActivity:Activity(){
         adapter.submit(cards,tasks)
         val rows=cards
         header.findViewById<View>(R.id.empty).visibility=if(rows.isEmpty())View.VISIBLE else View.GONE
-        val done=tasks.count{it.done};header.findViewById<TextView>(R.id.summary).text="เสร็จแล้ว "+done+" จาก "+tasks.size+" งาน"
-        header.findViewById<ProgressBar>(R.id.progress).setProgress(if(tasks.isEmpty())0 else done*100/tasks.size,!Motion.reduced(this))
+        // Appointments are not counted: there is nothing to finish.
+        val work=tasks.filter{!it.isAppointment}
+        val done=work.count{it.done};header.findViewById<TextView>(R.id.summary).text="เสร็จแล้ว "+done+" จาก "+work.size+" งาน"
+        header.findViewById<ProgressBar>(R.id.progress).setProgress(if(work.isEmpty())0 else done*100/work.size,!Motion.reduced(this))
         header.findViewById<TextView>(R.id.filter).text=filters[filter]
-        header.findViewById<TextView>(R.id.pending_count).text=(tasks.size-done).toString()
+        header.findViewById<TextView>(R.id.pending_count).text=(work.size-done).toString()
+        paintAppointments()
         header.findViewById<TextView>(R.id.done_count).text=done.toString()
         findViewById<RecyclerView>(R.id.tasks).post{syncPin()}
         if(focus.taskId>0 && (tasks.none{it.id==focus.taskId&&!it.done} || focus.taskId in adapter.blockedIds))focus.stop("งานเสร็จ ถูกลบ หรือรองานก่อนหน้า")
+    }
+    /** v0.11: "วันนี้มีนัด" under the goal card, only on days with an appointment still to come. */
+    private fun paintAppointments(){
+        val slot=header.findViewById<FrameLayout>(R.id.appt_slot)
+        val now=System.currentTimeMillis()
+        val today=java.time.LocalDate.now()
+        val list=tasks.filter{it.isAppointment&&it.hasRange()&&Clock.dayOf(it.start)==today}
+        val allDay=list.filter{it.allDay}
+        val coming=list.filter{!it.allDay&&it.end>now}.sortedBy{it.start}
+        slot.removeAllViews()
+        if(coming.isEmpty()&&allDay.isEmpty()){slot.visibility=View.GONE;return}
+        slot.visibility=View.VISIBLE
+        val ap=getColor(R.color.appt);val soft=getColor(R.color.appt_soft)
+        val first=coming.firstOrNull()
+        val main=if(first!=null)Clock.hhmm(Clock.minuteOf(first.start))+" "+first.title else allDay.first().title+" ทั้งวัน"
+        val rest=(coming.drop(if(first!=null)1 else 0).map{it.title}+allDay.drop(if(first!=null)0 else 1).map{it.title+" ทั้งวัน"})
+        val count=coming.size+allDay.size
+        val row=LinearLayout(this).apply{
+            gravity=Gravity.CENTER_VERTICAL;setPadding(px(12),0,px(10),0)
+            background=rounded(getColor(R.color.card),pxf(22),px(1),soft)
+            isClickable=true;isFocusable=true
+            addView(FrameLayout(context).apply{background=rounded(soft,pxf(14));addView(icon(R.drawable.ic_s_appt,ap,22),FrameLayout.LayoutParams(px(22),px(22),Gravity.CENTER))},LinearLayout.LayoutParams(px(40),px(40)))
+            val col=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL;setPadding(px(12),0,px(8),0)}
+            col.addView(text("วันนี้มีนัด",12f,ap,true))
+            col.addView(text(main,15f,getColor(R.color.ink),true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+            if(rest.isNotEmpty())col.addView(text("และอีก "+rest.size+" นัด "+rest.joinToString(" "),12f,getColor(R.color.muted)).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+            addView(col,LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
+            addView(text(count.toString()+" นัด",13f,getColor(R.color.on_accent),true).apply{gravity=Gravity.CENTER;background=rounded(ap,pxf(14));setPadding(px(10),0,px(10),0)},LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,px(28)))
+            addView(icon(R.drawable.ic_chevron,getColor(R.color.muted),18).apply{rotation=-90f})
+            contentDescription="วันนี้มีนัด "+main+if(rest.isNotEmpty())" และอีก "+rest.size+" นัด" else ""
+            setOnClickListener{Haptics.tap(it);startActivity(Intent(this@MainActivity,DayActivity::class.java))}
+            pressable()
+        }
+        slot.addView(row,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,px(64)))
     }
     private fun renderAnimated(){val list=findViewById<RecyclerView>(R.id.tasks);adapter.animateNext=true;render();list.postDelayed({adapter.animateNext=false},700)}
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
@@ -241,6 +281,15 @@ class MainActivity:Activity(){
         val hasKids=tasks.any{it.parent==task.id}
         val keys=ArrayList<String>();val items=ArrayList<DropMenu.Item>()
         fun add(k:String,label:String,icon:Int,danger:Boolean=false){keys.add(k);items.add(DropMenu.Item(label,icon,danger))}
+        if(task.isAppointment){
+            // An appointment has no subtasks, Focus or prerequisites.
+            drop.show(anchor,rect?:DropMenu.rectOf(anchor),task.title,listOf(DropMenu.Item("แก้ไขนัด",R.drawable.ic_s_edit),DropMenu.Item("เปิดมุมมองวัน",R.drawable.ic_s_cal),DropMenu.Item("ลบนัด",R.drawable.ic_s_trash,true)),-1){i->when(i){
+                0->edit(task,task.parent)
+                1->startActivity(Intent(this,DayActivity::class.java).putExtra("day",Clock.dayOf(task.start).toEpochDay()))
+                2->confirmDelete(task)
+            }}
+            return
+        }
         add("flow",if(hasKids)"ดูขั้นตอนงาน" else "เปิดหน้างาน",R.drawable.ic_flow)
         add("edit","แก้ไข",R.drawable.ic_s_edit)
         add("add","เพิ่มงานย่อย",R.drawable.ic_add_line)
@@ -274,7 +323,7 @@ class MainActivity:Activity(){
     }
     /** Glass list of tasks this one can wait for. Tasks that would make a loop or that repeat are left out. */
     private fun choosePrerequisite(task:Task){
-        val candidates=tasks.filter{it.id!=task.id&&Dependencies.canLink(tasks,task.id,it.id)}
+        val candidates=tasks.filter{it.id!=task.id&&!it.isAppointment&&Dependencies.canLink(tasks,task.id,it.id)}
         val panel=GlassPanel(this,"งานที่ต้องเสร็จก่อน",task.title+" จะเริ่มได้เมื่องานที่เลือกเสร็จ",R.drawable.ic_s_link)
         val search=EditText(this).apply{
             hint="ค้นหางาน";setHintTextColor(getColor(R.color.muted));setTextColor(getColor(R.color.ink));textSize=15f;setSingleLine()
@@ -316,7 +365,7 @@ class MainActivity:Activity(){
     private fun changeParent(task:Task,anchor:View,rect:Rect?){
         val blocked=mutableSetOf(task.id)
         do{val before=blocked.size;tasks.filter{it.parent in blocked}.forEach{blocked.add(it.id)}}while(blocked.size!=before)
-        val candidates=tasks.filter{it.id !in blocked}
+        val candidates=tasks.filter{it.id !in blocked&&!it.isAppointment}
         val names=listOf("ไม่มีงานแม่ (ระดับบนสุด)")+candidates.map{it.title}
         val current=if(task.parent==0L)0 else candidates.indexOfFirst{it.id==task.parent}+1
         drop.show(anchor,rect?:DropMenu.rectOf(anchor),"ย้าย "+task.title+" ไปไว้ใต้",names.mapIndexed{i,n->DropMenu.Item(n,if(i==0)R.drawable.ic_s_upload else R.drawable.ic_s_move)},current,widthDp=260){i->
@@ -386,6 +435,7 @@ class MainActivity:Activity(){
         val now=System.currentTimeMillis()
         val start=Calendar.getInstance().apply{set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)}
         val end=(start.clone() as Calendar).apply{add(Calendar.DAY_OF_YEAR,1)}
+        val tasks=tasks.filter{!it.isAppointment}
         val due=tasks.filter{!it.done&&it.reminder in start.timeInMillis until end.timeInMillis}.sortedBy{it.reminder}
         val late=tasks.filter{!it.done&&it.reminder>0&&it.reminder<start.timeInMillis}.sortedBy{it.reminder}
         val urgent=tasks.filter{!it.done&&it.priority<=1&&it.id !in due.map{d->d.id}&&it.id !in late.map{l->l.id}}.sortedBy{it.priority}
@@ -420,7 +470,7 @@ class MainActivity:Activity(){
         if(due.isEmpty()&&late.isEmpty()&&urgent.isEmpty())panel.body.addView(text("วันนี้ไม่มีงานเร่งด่วน",15f,getColor(R.color.muted)).apply{gravity=Gravity.CENTER;setPadding(0,px(24),0,px(8))})
         panel.open()
     }
-    private fun focusChoices()=tasks.filter{!it.done&&it.id !in adapter.blockedIds}.sortedBy{it.priority}
+    private fun focusChoices()=tasks.filter{!it.done&&!it.isAppointment&&it.id !in adapter.blockedIds}.sortedBy{it.priority}
     private fun chooseFocus(){
         val open=focusChoices()
         if(open.isEmpty()){Toaster.show(this,"ไม่มีงานที่ยังไม่เสร็จ");return}

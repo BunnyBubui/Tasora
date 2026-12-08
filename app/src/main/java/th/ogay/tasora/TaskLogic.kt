@@ -99,9 +99,12 @@ object TaskSaving {
     fun problem(tasks: List<Task>, task: Task?, v: TaskSheet.Values, guard: Protect = Protect()): String? {
         if (task != null && v.repeat > 0 && tasks.any { it.prerequisite == task.id }) return "งานที่เป็นเงื่อนไขของงานอื่นไม่สามารถทำซ้ำได้"
         if (v.repeat > 0 && v.reminder == 0L && v.start == 0L) return "งานทำซ้ำต้องกำหนดเวลา"
+        if (v.kind == Task.APPOINTMENT && v.start == 0L) return "นัดต้องมีวันและเวลา"
+        if (v.kind == Task.APPOINTMENT && task != null && tasks.any { it.parent == task.id }) return "งานที่มีงานย่อยเปลี่ยนเป็นนัดไม่ได้"
+        if (v.kind == Task.APPOINTMENT && task != null && tasks.any { it.prerequisite == task.id }) return "งานที่เป็นเงื่อนไขของงานอื่นเปลี่ยนเป็นนัดไม่ได้"
         if (v.start > 0 && v.end < v.start + 15 * 60000L) return "เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่มอย่างน้อย 15 นาที"
         // v0.12: sleep is a hard block for new or moved ranges. A range saved before sleep was set may stay as it is.
-        if (v.start > 0 && (task == null || task.start != v.start || task.end != v.end)) {
+        if (v.kind == Task.TASK && v.start > 0 && (task == null || task.start != v.start || task.end != v.end)) {
             val m = guard.clash(Clock.dayOf(v.start), Clock.minuteOf(v.start), Clock.endMinute(v.start, v.end))
             if (m > 0) return Protect.refusal(m)
         }
@@ -116,7 +119,7 @@ object TaskSaving {
 
     /** Runs on the worker thread. */
     fun write(c: Context, store: TaskStore, task: Task?, parent: Long, v: TaskSheet.Values): Long {
-        val id = store.save(task?.id, parent, v.title, v.detail, v.reminder, v.priority, v.category, v.lock, v.repeat, v.advance, v.start, v.end, v.why, v.scene)
+        val id = store.save(task?.id, parent, v.title, v.detail, v.reminder, v.priority, v.category, v.lock, v.repeat, v.advance, v.start, v.end, v.why, v.scene, v.kind, v.allDay)
         store.all().firstOrNull { it.id == id }?.let { Reminder.schedule(c, it) }
         return id
     }

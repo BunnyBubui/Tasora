@@ -135,8 +135,35 @@ class TaskCards(
             }
         }
 
+    /** v0.11 tags for an appointment: the purple "นัด", its time, and how long until it starts. */
+    private fun apptTags(c: Context, t: Task): View {
+        val wrap = WrapLayout(c, c.px(8))
+        val now = System.currentTimeMillis()
+        val ap = c.getColor(R.color.appt)
+        val soft = c.getColor(R.color.appt_soft)
+        wrap.addView(tag(c, "นัด", color = ap, pill = soft))
+        if (t.category.isNotBlank()) wrap.addView(tag(c, t.category))
+        if (t.hasRange()) {
+            if (t.allDay) wrap.addView(tag(c, Clock.dayLabel(Clock.dayOf(t.start)) + " ทั้งวัน", R.drawable.ic_s_appt))
+            else wrap.addView(tag(c, When.range(t.start, t.end), R.drawable.ic_s_clock))
+            val today = Clock.dayOf(now) == Clock.dayOf(t.start)
+            when {
+                t.end <= now -> wrap.addView(tag(c, "ผ่านไปแล้ว"))
+                !t.allDay && now >= t.start -> wrap.addView(tag(c, "ถึงเวลานัดแล้ว", color = ap, pill = soft))
+                !t.allDay && today -> wrap.addView(tag(c, "อีก " + Clock.length(((t.start - now + 59999) / 60000).toInt()), color = ap, pill = soft))
+            }
+        }
+        when (t.repeat) {
+            1 -> wrap.addView(tag(c, "ทุกวัน", R.drawable.ic_s_repeat))
+            7 -> wrap.addView(tag(c, "ทุกสัปดาห์", R.drawable.ic_s_repeat))
+            365 -> wrap.addView(tag(c, "ทุกปี", R.drawable.ic_s_repeat))
+        }
+        return wrap
+    }
+
     /** Tags under a card title in place of separator characters. */
     private fun tags(c: Context, t: Task): View {
+        if (t.isAppointment) return apptTags(c, t)
         val wrap = WrapLayout(c, c.px(8))
         val now = System.currentTimeMillis()
         val hot = t.priority <= 1
@@ -171,6 +198,17 @@ class TaskCards(
             isClickable = true
             isFocusable = true
             layoutParams = LinearLayout.LayoutParams(c.px(w), c.px(h))
+        }
+        if (t.isAppointment) {
+            // No tick ring: an appointment is not something to finish. Tapping opens it.
+            box.addView(FrameLayout(c).apply {
+                background = rounded(c.getColor(R.color.appt_soft), c.pxf(dot / 2f))
+                addView(c.icon(R.drawable.ic_s_appt, c.getColor(R.color.appt), (dot * 0.6f).toInt()), FrameLayout.LayoutParams(c.px(dot * 0.6f), c.px(dot * 0.6f), Gravity.CENTER))
+            }, FrameLayout.LayoutParams(c.px(dot), c.px(dot), Gravity.CENTER))
+            box.contentDescription = "เปิดนัด " + t.title
+            box.setOnClickListener { open(t) }
+            box.pressable()
+            return box
         }
         val waiting = t.id in blockedIds && !t.done
         when {
@@ -276,6 +314,7 @@ class TaskCards(
             setOnClickListener { open(t) }
         }
         texts.addView(c.text(t.title, 16f, if (t.done) muted else ink, true).apply { strike(this, t.done && !has) })
+        root.alpha = if (t.isAppointment && t.hasRange() && t.end <= System.currentTimeMillis()) 0.55f else 1f
         texts.addView(tags(c, t), LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = c.px(3) })
         header.addView(texts, lp(0, WRAP, 1f))
         header.addView(moreButton(c, t, 44, 48))
