@@ -34,6 +34,9 @@ class MainActivity:Activity(){
     private val prefs by lazy{getSharedPreferences("settings",MODE_PRIVATE)}
     private val drop=DropMenu()
     private lateinit var goalView:GoalView
+    private lateinit var goalPin:GoalView
+    private lateinit var header:View
+    private var pinShown=false
     private var goal:Goal?=null
     override fun onCreate(state:Bundle?){
         super.onCreate(state);setContentView(R.layout.activity_main)
@@ -48,33 +51,38 @@ class MainActivity:Activity(){
         }
         if(Build.VERSION.SDK_INT>=30)window.setDecorFitsSystemWindows(false) else window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
         root.requestApplyInsets()
+        val list=findViewById<RecyclerView>(R.id.tasks)
+        list.layoutManager=LinearLayoutManager(this)
+        header=layoutInflater.inflate(R.layout.home_header,list,false)
         findViewById<TextView>(R.id.date).text=DateFormat.getDateInstance(DateFormat.FULL).format(Date())
         filter=prefs.getInt("filter",0).coerceIn(0,3)
         prioritySort=prefs.getBoolean("prioritySort",false)
-        focus=FocusSession(this,findViewById(R.id.focus_status),drop){id->tasks.firstOrNull{it.id==id&&!it.done}?.let{toggle(it,true)}}
+        focus=FocusSession(this,header.findViewById(R.id.focus_status),drop){id->tasks.firstOrNull{it.id==id&&!it.done}?.let{toggle(it,true)}}
         findViewById<View>(R.id.tools).menuPress(drop){v,_->tools(v)}
-        findViewById<View>(R.id.focus_launch).setOnClickListener{if(focus.taskId>0)focus.controls() else chooseFocus()}
-        findViewById<View>(R.id.today).setOnClickListener{dailyOverview()}
+        header.findViewById<View>(R.id.focus_launch).setOnClickListener{if(focus.taskId>0)focus.controls() else chooseFocus()}
+        header.findViewById<View>(R.id.today).setOnClickListener{dailyOverview()}
         findViewById<View>(R.id.calendar).setOnClickListener{Haptics.tap(it);startActivity(Intent(this,DayActivity::class.java))}
         findViewById<View>(R.id.calendar).pressable()
         goalView=GoalView(this,{editGoal(false)},{v->goalMenu(v)})
-        findViewById<FrameLayout>(R.id.goal_slot).addView(goalView,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
+        header.findViewById<FrameLayout>(R.id.goal_slot).addView(goalView,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
         loadGoal()
-        listOf(R.id.today,R.id.focus_launch,R.id.focus_status).forEach{findViewById<View>(it).pressable()}
+        listOf(R.id.today,R.id.focus_launch,R.id.focus_status).forEach{header.findViewById<View>(it).pressable()}
         level=prefs.getInt("subLevel",1).coerceIn(0,2)
         prefs.getString("fold","").orEmpty().split(';').forEach{part->val bits=part.split(':');if(bits.size==2)bits[0].toLongOrNull()?.let{overrides[it]=bits[1]=="1"}}
         levels=Segmented(this,listOf("ไม่แสดง","1 ชั้น","2 ชั้น"),level,36,18,13f){i->level=i;overrides.clear();saveFolds();renderAnimated()}
-        findViewById<FrameLayout>(R.id.levels).addView(levels,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
-        findViewById<EditText>(R.id.search).addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit;override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s.toString();if(::adapter.isInitialized&&loaded)render()};override fun afterTextChanged(s:Editable?)=Unit})
+        header.findViewById<FrameLayout>(R.id.levels).addView(levels,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
+        header.findViewById<EditText>(R.id.search).addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit;override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s.toString();if(::adapter.isInitialized&&loaded)render()};override fun afterTextChanged(s:Editable?)=Unit})
         adapter=TaskCards({t,v->toggle(t,v)},{edit(it,it.parent)},{t,v,_->menu(t,v)},{t->openFlow(t)},{t,open->fold(t,open)},{parent,ids->reorder(parent,ids)},{t,d->step(t,d)})
         adapter.dropMenu=drop
-        val list=findViewById<RecyclerView>(R.id.tasks)
-        list.layoutManager=LinearLayoutManager(this);list.adapter=adapter;list.itemAnimator=null
+        list.adapter=ConcatAdapter(ConcatAdapter.Config.Builder().setIsolateViewTypes(true).setStableIdMode(ConcatAdapter.Config.StableIdMode.ISOLATED_STABLE_IDS).build(),HeaderAdapter(header),adapter)
+        list.itemAnimator=null
         // Cards: drag by the grip (no lifted shadow, a thin accent edge instead); swipe left still opens the menu.
         val helper=ItemTouchHelper(object:ItemTouchHelper.Callback(){
             var moved=false
             override fun isLongPressDragEnabled()=false
+            override fun canDropOver(rv:RecyclerView,current:RecyclerView.ViewHolder,target:RecyclerView.ViewHolder)=target is TaskCards.Holder
             override fun getMovementFlags(rv:RecyclerView,h:RecyclerView.ViewHolder):Int{
+                if(h !is TaskCards.Holder)return makeMovementFlags(0,0)
                 val canDrag=filter==0&&query.isBlank()&&category.isBlank()&&!prioritySort
                 return makeMovementFlags(if(canDrag)ItemTouchHelper.UP or ItemTouchHelper.DOWN else 0,ItemTouchHelper.LEFT)
             }
@@ -100,22 +108,12 @@ class MainActivity:Activity(){
             override fun onSwiped(h:RecyclerView.ViewHolder,direction:Int){val p=h.bindingAdapterPosition;if(p in adapter.cards.indices){val task=adapter.cards[p].task;val at=IntArray(2);list.getLocationOnScreen(at);val rect=Rect(at[0],at[1]+h.itemView.top,at[0]+list.width,at[1]+h.itemView.bottom);adapter.notifyItemChanged(p);menu(task,list,rect)}else render()}
         })
         helper.attachToRecyclerView(list)
-        // Scrolling the list down folds the goal card into a strip and hides the overview card. Pulling down at the top unfolds them.
+        // The goal and overview cards are the first row of the list, so they scroll away with it. Once the goal card is out of sight a thin strip stays pinned on top.
+        goalPin=GoalView(this,{editGoal(false)},{v->goalMenu(v)}).also{it.setCompact(true,false);it.onStrip={list.smoothScrollToPosition(0)}}
+        findViewById<FrameLayout>(R.id.goal_pin).addView(goalPin,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
+        goalPin.set(goal)
         list.addOnScrollListener(object:RecyclerView.OnScrollListener(){
-            override fun onScrolled(rv:RecyclerView,dx:Int,dy:Int){
-                if(dy>dp(2))foldHeader(true) else if(dy<0&&!rv.canScrollVertically(-1))foldHeader(false)
-            }
-        })
-        var pullY=-1f
-        list.addOnItemTouchListener(object:RecyclerView.SimpleOnItemTouchListener(){
-            override fun onInterceptTouchEvent(rv:RecyclerView,e:MotionEvent):Boolean{
-                when(e.actionMasked){
-                    MotionEvent.ACTION_DOWN->pullY=e.rawY
-                    MotionEvent.ACTION_MOVE->if(pullY>=0&&goalView.compact&&!rv.canScrollVertically(-1)&&e.rawY-pullY>dp(48)){pullY=-1f;foldHeader(false)}
-                    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->pullY=-1f
-                }
-                return false
-            }
+            override fun onScrolled(rv:RecyclerView,dx:Int,dy:Int){syncPin()}
         })
         adapter.cardDrag={h->helper.startDrag(h)}
         // Tap: half-height sheet. Swipe up on the button: full height.
@@ -129,18 +127,28 @@ class MainActivity:Activity(){
         }}
         add.setOnClickListener{openSheet(null,0,false)}
         val filterIcons=listOf(R.drawable.ic_s_sort,R.drawable.ic_s_clock,R.drawable.ic_check_bold,R.drawable.ic_s_alert)
-        findViewById<View>(R.id.filter).menuPress(drop){v,_->drop.show(v,"แสดงงาน",filters.mapIndexed{i,f->DropMenu.Item(f,filterIcons[i])},filter){i->filter=i;prefs.edit().putInt("filter",i).apply();renderAnimated()}}
+        header.findViewById<View>(R.id.filter).menuPress(drop){v,_->drop.show(v,"แสดงงาน",filters.mapIndexed{i,f->DropMenu.Item(f,filterIcons[i])},filter){i->filter=i;prefs.edit().putInt("filter",i).apply();renderAnimated()}}
         adapter.animateNext=true;list.postDelayed({adapter.animateNext=false},900)
         change{}
     }
-    private fun foldHeader(on:Boolean){
-        if(goalView.compact==on)return
-        goalView.setCompact(on)
-        val over=findViewById<View>(R.id.overview)
-        if(on)over.visibility=View.GONE
-        else{over.visibility=View.VISIBLE;if(!Motion.reduced(this)){over.alpha=0f;over.animate().alpha(1f).setDuration(260).start()}}
+    /** Shows the pinned goal strip while the goal card is scrolled out of sight. */
+    private fun syncPin(){
+        if(!::goalPin.isInitialized)return
+        val list=findViewById<RecyclerView>(R.id.tasks)
+        val row=(list.layoutManager as LinearLayoutManager).findViewByPosition(0)
+        val gone=row==null||row.top+header.findViewById<View>(R.id.goal_slot).bottom<dp(8)
+        val show=goal!=null&&gone
+        if(show==pinShown)return
+        pinShown=show
+        val host=findViewById<View>(R.id.goal_pin)
+        host.animate().cancel()
+        if(show){
+            host.visibility=View.VISIBLE;host.alpha=1f;host.translationY=0f
+            if(!Motion.reduced(this)){host.alpha=0f;host.translationY=-dp(10).toFloat();host.animate().alpha(1f).translationY(0f).setDuration(220).start()}
+        }else if(Motion.reduced(this))host.visibility=View.GONE
+        else host.animate().alpha(0f).setDuration(140).withEndAction{if(!pinShown)host.visibility=View.GONE}.start()
     }
-    private fun loadGoal(){goal=Goal.load(this);goalView.set(goal)}
+    private fun loadGoal(){goal=Goal.load(this);goalView.set(goal);if(::goalPin.isInitialized){goalPin.set(goal);syncPin()}}
     private fun setGoal(g:Goal?){
         Goal.save(this,g);loadGoal()
         worker.execute{try{TaskWidget.refresh(this,tasks)}catch(_:Exception){}}
@@ -168,19 +176,20 @@ class MainActivity:Activity(){
             val rows=TaskTree.flatten(matched,if(filter==0)1 else filter,prioritySort).let{list->if(filter==0) list+TaskTree.flatten(matched,2,prioritySort) else list}
             rows.map{it.task}.distinctBy{it.id}.map{TaskCards.Card(it,false)}
         }
-        findViewById<View>(R.id.levels_row).visibility=if(flat)View.GONE else View.VISIBLE
+        header.findViewById<View>(R.id.levels_row).visibility=if(flat)View.GONE else View.VISIBLE
         adapter.blockedIds=Dependencies.blockedIds(tasks)
         adapter.sortable=!prioritySort
         adapter.level=level
         adapter.overrides=HashMap(overrides)
         adapter.submit(cards,tasks)
         val rows=cards
-        findViewById<View>(R.id.empty).visibility=if(rows.isEmpty())View.VISIBLE else View.GONE
-        val done=tasks.count{it.done};findViewById<TextView>(R.id.summary).text="เสร็จแล้ว "+done+" จาก "+tasks.size+" งาน"
-        findViewById<ProgressBar>(R.id.progress).setProgress(if(tasks.isEmpty())0 else done*100/tasks.size,!Motion.reduced(this))
-        findViewById<TextView>(R.id.filter).text=filters[filter]
-        findViewById<TextView>(R.id.pending_count).text=(tasks.size-done).toString()
-        findViewById<TextView>(R.id.done_count).text=done.toString()
+        header.findViewById<View>(R.id.empty).visibility=if(rows.isEmpty())View.VISIBLE else View.GONE
+        val done=tasks.count{it.done};header.findViewById<TextView>(R.id.summary).text="เสร็จแล้ว "+done+" จาก "+tasks.size+" งาน"
+        header.findViewById<ProgressBar>(R.id.progress).setProgress(if(tasks.isEmpty())0 else done*100/tasks.size,!Motion.reduced(this))
+        header.findViewById<TextView>(R.id.filter).text=filters[filter]
+        header.findViewById<TextView>(R.id.pending_count).text=(tasks.size-done).toString()
+        header.findViewById<TextView>(R.id.done_count).text=done.toString()
+        findViewById<RecyclerView>(R.id.tasks).post{syncPin()}
         if(focus.taskId>0 && (tasks.none{it.id==focus.taskId&&!it.done} || focus.taskId in adapter.blockedIds))focus.stop("งานเสร็จ ถูกลบ หรือรองานก่อนหน้า")
     }
     private fun renderAnimated(){val list=findViewById<RecyclerView>(R.id.tasks);adapter.animateNext=true;render();list.postDelayed({adapter.animateNext=false},700)}

@@ -94,6 +94,8 @@ class GoalView(private val a: Activity, private val onEdit: (View) -> Unit, priv
     private var goal: Goal? = null
     var compact = false
         private set
+    /** Runs when the strip is tapped. Without it, a tap unfolds the strip back into the card. */
+    var onStrip: (() -> Unit)? = null
     private val card = LinearLayout(a)
     private val strip = LinearLayout(a)
 
@@ -222,7 +224,7 @@ class GoalView(private val a: Activity, private val onEdit: (View) -> Unit, priv
         }, lp(WRAP, a.px(32)))
         strip.isClickable = true
         strip.contentDescription = "เป้าหมายใหญ่ " + g.text + " " + look.strip
-        strip.setOnClickListener { setCompact(false) }
+        strip.setOnClickListener { val f = onStrip; if (f != null) { Haptics.tap(it); f() } else setCompact(false) }
     }
 
     private fun tile(icon: Int, bg: Int, fg: Int) = FrameLayout(a).apply {

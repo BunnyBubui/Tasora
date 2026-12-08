@@ -46,7 +46,7 @@ class FocusSession(private val activity: Activity, private val label: TextView, 
         }
         val a = activity
         var chosen = task
-        var lock = task.focusLock
+        var lock = task.focusLock || prefs.getBoolean("lockLast", false)
         val minutes = listOf(25L, 45L, 60L, 90L, 0L)
         val names = listOf("25 นาที", "45 นาที", "60 นาที", "90 นาที", "ไม่จำกัด")
         var pickIndex = 1
@@ -129,7 +129,7 @@ class FocusSession(private val activity: Activity, private val label: TextView, 
         if (taskId > 0) return
         prefs.edit().putLong("id", task.id).putLong("started", System.currentTimeMillis())
             .putLong("goal", minutes * 60000L).putString("title", task.title)
-            .putBoolean("lockRequested", lock).apply()
+            .putBoolean("lockRequested", lock).putBoolean("lockLast", lock).apply()
         if (!lock && minutes > 0 && android.os.Build.VERSION.SDK_INT >= 33 &&
             activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
@@ -145,8 +145,29 @@ class FocusSession(private val activity: Activity, private val label: TextView, 
             activity.startLockTask()
         } catch (_: Exception) {
             Toaster.show(activity, "ระบบไม่อนุญาตให้ล็อก ลองอีกครั้งจาก Focus")
+            return
         }
         draw()
+        handler.postDelayed({ checkPinned(0) }, 1500)
+    }
+
+    /**
+     * startLockTask() fails silently when the phone has screen pinning switched off. If the phone
+     * neither locked nor put its own question on screen, say so and offer the settings page.
+     */
+    private fun checkPinned(tries: Int) {
+        if (taskId <= 0 || !wantsLock || mode != ActivityManager.LOCK_TASK_MODE_NONE || activity.isDestroyed) return
+        if (!activity.hasWindowFocus()) {
+            if (tries < 8) handler.postDelayed({ checkPinned(tries + 1) }, 1500)
+            return
+        }
+        GlassDialog.ask(activity, "เครื่องยังไม่ปักหมุดหน้าจอ", R.drawable.ic_lock,
+            "ปกติระบบจะถามก่อนปักหมุด ถ้าไม่มีอะไรถามขึ้นมา แปลว่าเครื่องปิดการปักหมุดหน้าจอไว้ เปิดได้ที่ ตั้งค่า > ความปลอดภัย > ปักหมุดหน้าจอ แล้วกลับมากด \"ล็อกอีกครั้ง\" จากแถบ Focus",
+            "เปิดการตั้งค่า", cancel = "ไว้ทีหลัง") {
+            try { activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)) }
+            catch (_: Exception) { try { activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS)) } catch (_: Exception) {} }
+            true
+        }
     }
 
     private fun modeLabel(): String = when (mode) {
