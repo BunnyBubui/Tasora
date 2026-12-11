@@ -81,6 +81,7 @@ class JarView(c: Context) : View(c) {
     private val halo = Paint(Paint.ANTI_ALIAS_FLAG)
     private val box = RectF()
     private var builtFor = 0f
+    private var haloFor = 0f
 
     init {
         for (i in 0 until CoinSettings.CAP) { px[i] = JarPack.x(i); py[i] = JarPack.y(i); spin[i] = JarPack.spin(i) }
@@ -123,7 +124,7 @@ class JarView(c: Context) : View(c) {
         targetLight = lightDeg
         gx = downX
         gy = downY
-        if (!live) invalidate()
+        invalidate()
     }
 
     private fun morphTo(target: Float) {
@@ -222,9 +223,11 @@ class JarView(c: Context) : View(c) {
         if (live) {
             val dt = if (last == 0L) 0f else ((now - last) / 1000f).coerceIn(0f, 0.05f)
             last = now
-            light += (shortestTurn(light, targetLight)) * min(1f, dt * 9f)
+            val turn = shortestTurn(light, targetLight)
+            light += turn * min(1f, dt * 9f)
             if (loose && dt > 0f) stepPhysics(dt)
-            again = true
+            // Frames are only asked for while something is actually moving, so a jar sitting still costs nothing.
+            if (loose || abs(turn) > 0.2f) again = true else last = 0L
         } else {
             light = targetLight
         }
@@ -319,9 +322,17 @@ class JarView(c: Context) : View(c) {
             if (loose) { x = px[i] * s; y = py[i] * s; sp = spin[i] }
             else { x = JarPack.x(i) * s; y = JarPack.y(i) * s; sp = JarPack.spin(i) }
             if (i >= firstFresh && morph < 0.5f) {
-                halo.color = context.getColor(R.color.gold)
-                halo.alpha = ((1f - morph * 2f) * 56).toInt().coerceIn(0, 255)
-                canvas.drawCircle(x, y, r * 1.7f, halo)
+                // Today's pieces glow a little, so what was earned since this morning stands out in the pile.
+                if (haloFor != r) {
+                    haloFor = r
+                    halo.shader = android.graphics.RadialGradient(0f, 0f, r * 1.9f,
+                        intArrayOf(context.getColor(R.color.gold), android.graphics.Color.TRANSPARENT), floatArrayOf(0.25f, 1f), Shader.TileMode.CLAMP)
+                }
+                halo.alpha = ((1f - morph * 2f) * 120).toInt().coerceIn(0, 255)
+                canvas.save()
+                canvas.translate(x, y)
+                canvas.drawCircle(0f, 0f, r * 1.9f, halo)
+                canvas.restore()
             }
             if (morph < 0.99f) {
                 stamp.alpha = ((1f - morph) * 255).toInt().coerceIn(0, 255)
