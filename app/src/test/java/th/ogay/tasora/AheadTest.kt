@@ -1,0 +1,92 @@
+package th.ogay.tasora
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+class AheadTest {
+    private val today = LocalDate.of(2026, 12, 9)
+
+    private fun deadline(id: Long, reminder: Long, allDay: Boolean = false, done: Boolean = false, alerts: Int = Deadline.DEFAULT) =
+        Task(id, 0, "เดตไลน์", "", done, false, reminder, 0, 2, "เรียน", false, 0, alerts, 0L, 0L, 0L, "", "", Task.DEADLINE, allDay)
+
+    private fun appt(id: Long, start: Long, end: Long) =
+        Task(id, 0, "นัด", "", false, false, start, 0, 2, "เรียน", false, 0, 0, 0L, start, end, "", "", Task.APPOINTMENT, false)
+
+    @Test fun daysAreCalendarDays() {
+        assertEquals(23, Ahead.days(today, LocalDate.of(2027, 1, 1)))
+        assertEquals(68, Ahead.days(today, LocalDate.of(2027, 2, 15)))
+        // 23:50 today to 00:10 tomorrow is one day, not zero.
+        val now = Clock.at(today, 23 * 60 + 50)
+        assertEquals("พรุ่งนี้", Ahead.until(now, Clock.at(today.plusDays(1), 10), false))
+    }
+
+    @Test fun marksAreDailyThenWeeklyThenMonthly() {
+        assertEquals((1..9).toList(), Ahead.ticks(today, 10))
+        assertEquals(listOf(7, 14, 21), Ahead.ticks(today, 23))
+        // 105 days to 24 Mar 2027: the 1st of Jan, Feb and Mar.
+        assertEquals(listOf(23, 54, 82), Ahead.ticks(today, 105))
+        assertTrue(Ahead.ticks(today, 1).isEmpty())
+    }
+
+    @Test fun pillTurnsSolidWithinAWeek() {
+        assertTrue(Ahead.strong(7))
+        assertTrue(!Ahead.strong(8))
+    }
+
+    @Test fun allDayDeadlineIsDueAtTheEndOfItsDay() {
+        val t = deadline(1, Clock.startOf(today), allDay = true)
+        assertEquals(Clock.at(today, 23 * 60 + 59), t.dueAt())
+        assertTrue(!Deadline.overdue(t, Clock.at(today, 20 * 60)))
+        assertTrue(Deadline.overdue(t, Clock.at(today.plusDays(1), 1)))
+    }
+
+    @Test fun alertsFireAtTheChosenTimes() {
+        val due = Clock.at(LocalDate.of(2026, 12, 16), 17 * 60)
+        val all = Deadline.alertTimes(due, false, 31)
+        assertEquals(due, all[0])
+        assertEquals(due - 3_600_000L, all[1])
+        assertEquals(Clock.at(LocalDate.of(2026, 12, 15), 17 * 60), all[2])
+        assertEquals(Clock.at(LocalDate.of(2026, 12, 13), 17 * 60), all[3])
+        assertEquals(Clock.at(LocalDate.of(2026, 12, 9), 17 * 60), all[4])
+        val some = Deadline.alertTimes(due, false, Deadline.DEFAULT)
+        assertEquals(0L, some[1]); assertEquals(0L, some[3]); assertEquals(0L, some[4])
+        assertEquals(2, Deadline.count(Deadline.DEFAULT))
+    }
+
+    @Test fun allDayAlertsCountFromEightInTheMorning() {
+        val day = LocalDate.of(2027, 1, 8)
+        val all = Deadline.alertTimes(Clock.startOf(day), true, 1 or 4)
+        assertEquals(Clock.at(day, 8 * 60), all[0])
+        assertEquals(Clock.at(day.minusDays(1), 8 * 60), all[2])
+    }
+
+    @Test fun lateAndSoonWords() {
+        val due = Clock.at(today.minusDays(1), 17 * 60)
+        assertEquals("เลย 1 วัน", Ahead.dueIn(Clock.at(today, 9 * 60), deadline(1, due)))
+        val later = Clock.at(today, 17 * 60)
+        assertEquals("อีก 6 ชม.", Ahead.dueIn(Clock.at(today, 11 * 60), deadline(2, later)))
+        assertEquals("อีก 7 วัน", Ahead.dueIn(Clock.at(today, 11 * 60), deadline(3, Clock.at(today.plusDays(7), 17 * 60))))
+    }
+
+    @Test fun nextItemsSkipDoneAndEnded() {
+        val now = Clock.at(today, 12 * 60)
+        val list = listOf(
+            deadline(1, Clock.at(today.plusDays(3), 9 * 60), done = true),
+            deadline(2, Clock.at(today.plusDays(5), 9 * 60)),
+            deadline(3, Clock.at(today.minusDays(1), 9 * 60)),
+            appt(4, Clock.at(today, 8 * 60), Clock.at(today, 9 * 60)),
+            appt(5, Clock.at(today.plusDays(23), 9 * 60), Clock.at(today.plusDays(23), 10 * 60)))
+        assertEquals(listOf(3L, 2L), Ahead.deadlines(list).map { it.id })
+        assertEquals(listOf(5L), Ahead.appointments(list, now).map { it.id })
+    }
+
+    @Test fun deadlineNeedsADueDate() {
+        val v = TaskSheet.Values("ส่งรายงาน", "", 0L, 2, "เรียน", false, 0, Deadline.DEFAULT, 0L, 0L, "", "", Task.DEADLINE, false)
+        assertEquals("เดตไลน์ต้องมีวันครบกำหนด", TaskSaving.problem(emptyList(), null, v))
+        val ok = TaskSheet.Values("ส่งรายงาน", "", Clock.at(today, 17 * 60), 2, "เรียน", false, 0, Deadline.DEFAULT, 0L, 0L, "", "", Task.DEADLINE, false)
+        assertNull(TaskSaving.problem(emptyList(), null, ok))
+    }
+}

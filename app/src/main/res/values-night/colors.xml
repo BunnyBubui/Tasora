@@ -22,4 +22,9 @@
     <color name="appt_soft">#2C2342</color>
     <color name="brk">#7FD6A8</color>
     <color name="brk_soft">#1F3329</color>
+    <color name="appt_line">#5E4C8E</color>
+    <color name="dl">#F2A65A</color>
+    <color name="dl_txt">#F6BE85</color>
+    <color name="dl_soft">#3A2A17</color>
+    <color name="dl_line">#7E5530</color>
 </resources>

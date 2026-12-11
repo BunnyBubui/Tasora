@@ -147,10 +147,13 @@ class TaskCards(
             if (t.allDay) wrap.addView(tag(c, Clock.dayLabel(Clock.dayOf(t.start)) + " ทั้งวัน", R.drawable.ic_s_appt))
             else wrap.addView(tag(c, When.range(t.start, t.end), R.drawable.ic_s_clock))
             val today = Clock.dayOf(now) == Clock.dayOf(t.start)
+            val days = Ahead.days(Clock.dayOf(now), Clock.dayOf(t.start))
             when {
                 t.end <= now -> wrap.addView(tag(c, "ผ่านไปแล้ว"))
                 !t.allDay && now >= t.start -> wrap.addView(tag(c, "ถึงเวลานัดแล้ว", color = ap, pill = soft))
                 !t.allDay && today -> wrap.addView(tag(c, "อีก " + Clock.length(((t.start - now + 59999) / 60000).toInt()), color = ap, pill = soft))
+                // v0.14: an appointment on a later day says how many days are left.
+                days >= 1 -> wrap.addView(tag(c, Ahead.until(now, t.start, t.allDay), color = ap, pill = soft))
             }
         }
         when (t.repeat) {
@@ -161,9 +164,31 @@ class TaskCards(
         return wrap
     }
 
+    /** v0.15 tags for a deadline: the amber "เดตไลน์", when it is due, and how long is left (red once it is late). */
+    private fun deadlineTags(c: Context, t: Task): View {
+        val wrap = WrapLayout(c, c.px(8))
+        val now = System.currentTimeMillis()
+        val dl = c.getColor(R.color.dl_txt)
+        val soft = c.getColor(R.color.dl_soft)
+        wrap.addView(tag(c, "เดตไลน์", color = dl, pill = soft))
+        if (t.category.isNotBlank()) wrap.addView(tag(c, t.category))
+        if (t.reminder > 0) wrap.addView(tag(c, Deadline.dueLabel(t), R.drawable.ic_s_hourglass))
+        if (t.done || t.reminder <= 0) return wrap
+        if (t.id in blockedIds) wrap.addView(tag(c, "รองานก่อนหน้า", R.drawable.ic_lock))
+        val left = Ahead.dueIn(now, t)
+        val days = Ahead.days(Clock.dayOf(now), Clock.dayOf(t.reminder))
+        when {
+            Deadline.overdue(t, now) -> wrap.addView(tag(c, left.replace("เลย ", "เลยกำหนด "), color = c.getColor(R.color.urgent), pill = c.getColor(R.color.urgent_soft)))
+            days <= 0 -> wrap.addView(tag(c, left, color = c.getColor(R.color.on_accent), pill = c.getColor(R.color.dl)))
+            else -> wrap.addView(tag(c, left, color = dl, pill = soft))
+        }
+        return wrap
+    }
+
     /** Tags under a card title in place of separator characters. */
     private fun tags(c: Context, t: Task): View {
         if (t.isAppointment) return apptTags(c, t)
+        if (t.isDeadline) return deadlineTags(c, t)
         val wrap = WrapLayout(c, c.px(8))
         val now = System.currentTimeMillis()
         val hot = t.priority <= 1
@@ -214,7 +239,10 @@ class TaskCards(
         when {
             ring != null && !t.done -> box.addView(ProgressRing(c, dot, 2.4f).apply { set(ring, false) }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
             waiting && ring == null -> box.addView(c.icon(R.drawable.ic_lock, c.getColor(R.color.muted), 20), FrameLayout.LayoutParams(c.px(20), c.px(20), Gravity.CENTER))
-            else -> box.addView(CheckDot(c, dot).apply { checked = t.done }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+            else -> box.addView(CheckDot(c, dot).apply {
+                checked = t.done
+                if (t.isDeadline && !t.done) tint(c.getColor(if (Deadline.overdue(t, System.currentTimeMillis())) R.color.urgent else R.color.dl))
+            }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
         }
         box.contentDescription = (if (t.done) "ยกเลิกเสร็จ " else if (waiting) "ยังทำไม่ได้ " else "ทำเสร็จ ") + t.title
         box.setOnClickListener {

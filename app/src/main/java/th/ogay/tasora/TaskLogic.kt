@@ -100,6 +100,7 @@ object TaskSaving {
         if (task != null && v.repeat > 0 && tasks.any { it.prerequisite == task.id }) return "งานที่เป็นเงื่อนไขของงานอื่นไม่สามารถทำซ้ำได้"
         if (v.repeat > 0 && v.reminder == 0L && v.start == 0L) return "งานทำซ้ำต้องกำหนดเวลา"
         if (v.kind == Task.APPOINTMENT && v.start == 0L) return "นัดต้องมีวันและเวลา"
+        if (v.kind == Task.DEADLINE && v.reminder == 0L) return "เดตไลน์ต้องมีวันครบกำหนด"
         if (v.kind == Task.APPOINTMENT && task != null && tasks.any { it.parent == task.id }) return "งานที่มีงานย่อยเปลี่ยนเป็นนัดไม่ได้"
         if (v.kind == Task.APPOINTMENT && task != null && tasks.any { it.prerequisite == task.id }) return "งานที่เป็นเงื่อนไขของงานอื่นเปลี่ยนเป็นนัดไม่ได้"
         if (v.start > 0 && v.end < v.start + 15 * 60000L) return "เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่มอย่างน้อย 15 นาที"

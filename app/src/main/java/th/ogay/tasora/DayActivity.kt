@@ -10,7 +10,6 @@ import android.graphics.RectF
 import android.os.Bundle
 import android.text.TextPaint
 import android.text.TextUtils
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -40,7 +39,8 @@ class DayActivity : Activity() {
     private lateinit var titleText: TextView
     private lateinit var sub: TextView
     private lateinit var todayBtn: TextView
-    private lateinit var week: LinearLayout
+    private lateinit var week: WeekStrip
+    private lateinit var aheadBox: LinearLayout
     private lateinit var looseBox: LinearLayout
     private lateinit var looseRow: View
     private lateinit var allDayBox: LinearLayout
@@ -57,6 +57,7 @@ class DayActivity : Activity() {
     }
 
     private fun dp(n: Number) = px(n)
+    private companion object { const val WEEK_H = 80 }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -72,9 +73,22 @@ class DayActivity : Activity() {
         bar.addView(iconButton(R.drawable.ic_back, ink, "กลับ", 48, 48, 24).apply {
             background = rounded(getColor(R.color.card), pxf(24)); setOnClickListener { finish() }
         })
-        val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
+        // v0.14: tapping the date opens a month calendar.
+        val names = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { Haptics.tap(it); MonthSheet(this@DayActivity, day, all) { d -> setDay(d) }.open() }
+        }
         titleText = text("", 24f, ink, true)
-        sub = text("", 13f, muted)
+        sub = text("", 13f, muted).apply {
+            val d = getDrawable(R.drawable.ic_chevron)?.mutate()
+            d?.setBounds(0, 0, dp(16), dp(16))
+            d?.setTint(muted)
+            setCompoundDrawablesRelative(null, null, d, null)
+            compoundDrawablePadding = dp(4)
+        }
         names.addView(titleText); names.addView(sub)
         bar.addView(names, lp(0, WRAP, 1f))
         todayBtn = text("วันนี้", 14f, getColor(R.color.accent), true).apply {
@@ -89,23 +103,12 @@ class DayActivity : Activity() {
         bar.addView(todayBtn, lp(WRAP, dp(36)))
         column.addView(bar, LinearLayout.LayoutParams(MATCH, dp(68)))
 
-        // Fling the week strip sideways for the next or previous week. A fling cancels the tap on the day under the finger.
-        val flings = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-                if (abs(vx) < abs(vy) * 1.5f || abs(vx) < 600f) return false
-                setDay(day.plusDays(if (vx < 0) 7 else -7))
-                return true
-            }
-        })
-        week = object : LinearLayout(this) {
-            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-                if (flings.onTouchEvent(ev) && ev.actionMasked == MotionEvent.ACTION_UP) {
-                    val c = MotionEvent.obtain(ev); c.action = MotionEvent.ACTION_CANCEL; super.dispatchTouchEvent(c); c.recycle(); return true
-                }
-                return super.dispatchTouchEvent(ev)
-            }
-        }.apply { setPadding(dp(8), dp(4), dp(8), dp(6)) }
-        column.addView(week, LinearLayout.LayoutParams(MATCH, WRAP))
+        // v0.14: the week strip follows the finger; letting go past a fifth of the width, or a quick swipe, moves one week.
+        week = WeekStrip(this, { monday -> weekPage(monday) }) { dir -> setDay(day.plusDays(7L * dir)) }
+        column.addView(week, LinearLayout.LayoutParams(MATCH, dp(WEEK_H)))
+        // v0.14 / v0.15: one row each for the next appointment and the next deadline, when they are on another day.
+        aheadBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), dp(4)) }
+        column.addView(aheadBox, LinearLayout.LayoutParams(MATCH, WRAP))
 
         val loose = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, 0, dp(6)) }
         loose.addView(text("ไม่กำหนด\nเวลา", 11f, muted).apply { setLineSpacing(0f, 0.95f) }, lp(dp(56), WRAP))
@@ -243,25 +246,29 @@ class DayActivity : Activity() {
 
     private fun blocksOn(d: LocalDate) = all.filter { it.hasRange() && !it.allDay && Clock.dayOf(it.start) == d }
     private fun apptsOn(d: LocalDate) = all.filter { it.isAppointment && it.hasRange() && Clock.dayOf(it.start) == d }
+    private fun deadlinesOn(d: LocalDate) = all.filter { it.isDeadline && it.reminder > 0 && Clock.dayOf(it.reminder) == d }
 
-    private fun render() {
-        paintHeader()
+    /** One week of the strip: day letters, numbers and dots, over the purple band and the amber line. */
+    private fun weekPage(monday: LocalDate): View {
         val today = LocalDate.now()
-        // Week strip, Monday first.
-        week.removeAllViews()
-        val monday = day.minusDays((day.dayOfWeek.value - 1).toLong())
+        val now = System.currentTimeMillis()
+        val page = FrameLayout(this).apply { setPadding(dp(8), 0, dp(8), 0) }
+        page.addView(WeekBand(this, monday, today, Ahead.appointments(all, now).firstOrNull()?.let { Clock.dayOf(it.start) },
+            Ahead.deadlines(all).firstOrNull { !Deadline.overdue(it, now) }?.let { Clock.dayOf(it.reminder) }), FrameLayout.LayoutParams(MATCH, MATCH))
+        val row = LinearLayout(this)
         for (i in 0 until 7) {
             val d = monday.plusDays(i.toLong())
             val sel = d == day
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(4), 0, 0)
                 isClickable = true
                 isFocusable = true
                 contentDescription = Clock.weekdays[i] + " " + d.dayOfMonth + if (sel) ", เลือกอยู่" else ""
                 setOnClickListener { setDay(d) }
             }
-            cell.addView(text(Clock.shortDays[i], 11f, getColor(R.color.muted)).apply { gravity = Gravity.CENTER })
+            cell.addView(text(Clock.shortDays[i], 11f, getColor(R.color.muted)).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(MATCH, dp(16)))
             cell.addView(text(d.dayOfMonth.toString(), 16f, getColor(if (sel) R.color.on_accent else R.color.ink), sel).apply {
                 gravity = Gravity.CENTER
                 background = when {
@@ -271,14 +278,61 @@ class DayActivity : Activity() {
                 }
             }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { topMargin = dp(2) })
             val dots = LinearLayout(this).apply { gravity = Gravity.CENTER }
-            val work = blocksOn(d).any { !it.isAppointment }
-            val ap = apptsOn(d).isNotEmpty()
-            dots.addView(View(this).apply { background = rounded(getColor(R.color.accent), pxf(2)); visibility = if (work) View.VISIBLE else View.GONE }, LinearLayout.LayoutParams(dp(4), dp(4)))
-            dots.addView(View(this).apply { background = rounded(getColor(R.color.appt), pxf(2)); visibility = if (ap) View.VISIBLE else View.GONE }, LinearLayout.LayoutParams(dp(if (work) 4 else 4), dp(4)).apply { if (work) marginStart = dp(3) })
-            if (!work && !ap) dots.addView(View(this), LinearLayout.LayoutParams(dp(4), dp(4)))
+            val colors = listOfNotNull(
+                if (blocksOn(d).any { !it.isAppointment }) R.color.accent else null,
+                if (apptsOn(d).isNotEmpty()) R.color.appt else null,
+                if (deadlinesOn(d).any { !it.done }) R.color.dl else null)
+            colors.forEachIndexed { k, col ->
+                dots.addView(View(this).apply { background = rounded(getColor(col), pxf(2)) }, LinearLayout.LayoutParams(dp(4), dp(4)).apply { if (k > 0) marginStart = dp(3) })
+            }
             cell.addView(dots, LinearLayout.LayoutParams(WRAP, dp(4)).apply { topMargin = dp(4); gravity = Gravity.CENTER_HORIZONTAL })
-            week.addView(cell, lp(0, WRAP, 1f))
+            row.addView(cell, lp(0, WRAP, 1f))
         }
+        page.addView(row, FrameLayout.LayoutParams(MATCH, WRAP))
+        return page
+    }
+
+    /** v0.14 rows under the week strip: the next appointment and the next deadline that are not on the day shown. */
+    private fun paintAhead() {
+        aheadBox.removeAllViews()
+        val now = System.currentTimeMillis()
+        fun row(th: AheadTheme, label: String, title: String, pill: String, strong: Boolean, target: LocalDate) {
+            aheadBox.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), 0, dp(6), 0)
+                background = rounded(getColor(R.color.card), pxf(17), dp(1), th.soft)
+                isClickable = true
+                isFocusable = true
+                contentDescription = label + " " + title + " " + pill + " แตะเพื่อไปวันนั้น"
+                setOnClickListener { Haptics.tap(it); setDay(target) }
+                addView(icon(th.icon, th.solid, 16))
+                addView(text(label, 12f, th.txt, true).apply { maxLines = 1; setPadding(dp(6), 0, dp(8), 0) })
+                addView(text(title, 14f, getColor(R.color.ink)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, lp(0, WRAP, 1f))
+                addView(text(pill, 12f, if (strong) getColor(R.color.on_accent) else th.txt, true).apply {
+                    gravity = Gravity.CENTER; maxLines = 1; setPadding(dp(8), 0, dp(8), 0); background = rounded(if (strong) th.solid else th.soft, pxf(11))
+                }, lp(WRAP, dp(22)))
+                pressable(0.985f)
+            }, LinearLayout.LayoutParams(MATCH, dp(34)).apply { topMargin = dp(4) })
+        }
+        val today = LocalDate.now()
+        Ahead.appointments(all, now).firstOrNull()?.let { t ->
+            val d = Clock.dayOf(t.start)
+            if (d != day) row(AheadTheme.appt(this), "นัดถัดไป", t.title, Ahead.until(now, t.start, t.allDay), Ahead.strong(Ahead.days(today, d)), d)
+        }
+        Ahead.deadlines(all).firstOrNull()?.let { t ->
+            val d = Clock.dayOf(t.reminder)
+            val late = Deadline.overdue(t, now)
+            if (d != day) row(if (late) AheadTheme.late(this) else AheadTheme.deadline(this), if (late) "เลยกำหนด" else "เดตไลน์ถัดไป", t.title,
+                Ahead.dueIn(now, t), late || Ahead.strong(Ahead.days(today, d)), d)
+        }
+        aheadBox.visibility = if (aheadBox.childCount == 0) View.GONE else View.VISIBLE
+    }
+
+    private fun render() {
+        paintHeader()
+        val today = LocalDate.now()
+        week.show(day.minusDays((day.dayOfWeek.value - 1).toLong()))
+        paintAhead()
         // Untimed tasks, today only: top level, not done, no range and no reminder.
         looseBox.removeAllViews()
         val loose = if (day == today) all.filter { it.parent == 0L && !it.done && !it.hasRange() && it.reminder == 0L }
@@ -300,6 +354,7 @@ class DayActivity : Activity() {
         looseRow.visibility = if (loose.isEmpty()) View.GONE else View.VISIBLE
         allDayBox.removeAllViews()
         val whole = apptsOn(day).filter { it.allDay }
+        val wholeDl = deadlinesOn(day).filter { it.allDay }
         whole.forEach { t ->
             allDayBox.addView(LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -314,9 +369,29 @@ class DayActivity : Activity() {
                 pressable()
             }, LinearLayout.LayoutParams(WRAP, dp(36)).apply { marginEnd = dp(8) })
         }
-        allDayRow.visibility = if (whole.isEmpty()) View.GONE else View.VISIBLE
-        val rems = all.filter { !it.hasRange() && it.reminder > 0 && Clock.dayOf(it.reminder) == day }
+        wholeDl.forEach { t ->
+            val late = Deadline.overdue(t, System.currentTimeMillis())
+            allDayBox.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), 0, dp(14), 0)
+                background = rounded(getColor(if (late) R.color.urgent_soft else R.color.dl_soft), pxf(18))
+                alpha = if (t.done) 0.55f else 1f
+                addView(icon(R.drawable.ic_s_hourglass, getColor(if (late) R.color.urgent else R.color.dl), 16))
+                addView(text(t.title, 14f, getColor(R.color.ink), true).apply {
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = dp(200); setPadding(dp(8), 0, 0, 0)
+                    if (t.done) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+                })
+                isClickable = true
+                isFocusable = true
+                contentDescription = "เดตไลน์ทั้งวัน " + t.title + if (t.done) " เสร็จแล้ว" else ""
+                setOnClickListener { Haptics.tap(it); openSheet(t, t.parent, true) }
+                pressable()
+            }, LinearLayout.LayoutParams(WRAP, dp(36)).apply { marginEnd = dp(8) })
+        }
+        allDayRow.visibility = if (whole.isEmpty() && wholeDl.isEmpty()) View.GONE else View.VISIBLE
+        val rems = all.filter { !it.isDeadline && !it.hasRange() && it.reminder > 0 && Clock.dayOf(it.reminder) == day }
         line.guard = Protect.load(this)
+        line.deadlines = deadlinesOn(day).filter { !it.allDay }
         line.set(day, blocksOn(day), rems, Dependencies.blockedIds(all))
         paintActions()
         if (firstLoad) { firstLoad = false; scroll.post { scrollToStart() } }
@@ -404,6 +479,8 @@ class DayTimeline(c: Context) : View(c) {
     var onRange: (Task, Int, Int) -> Unit = { _, _, _ -> }
     /** v0.12 sleep and meal bands, drawn under the blocks. */
     var guard: Protect = Protect()
+    /** v0.15 deadlines with a time on this day: a dashed amber line and a pill at the due time. */
+    var deadlines: List<Task> = emptyList()
     /** True while a selected block is held, so the scroll view must not take the gesture. */
     var holding = false
         private set
@@ -498,8 +575,10 @@ class DayTimeline(c: Context) : View(c) {
         val today = LocalDate.now()
         val now = Clock.nowMinute()
         rems.forEach { drawRem(canvas, it) }
+        deadlines.forEach { drawDeadlineLine(canvas, it) }
         blocks.forEach { if (it.task.id != selected) drawBlock(canvas, it, today, now) }
         blocks.firstOrNull { it.task.id == selected }?.let { drawBlock(canvas, it, today, now) }
+        deadlines.forEach { drawDeadlinePill(canvas, it) }
         if (day == today) {
             val y = yOf(now)
             paint.style = Paint.Style.FILL; paint.color = accent
@@ -611,6 +690,51 @@ class DayTimeline(c: Context) : View(c) {
         x += tw + context.pxf(6)
         smallP.typeface = null; smallP.color = ink
         canvas.drawText(title, x, cy + smallP.textSize * 0.35f, smallP)
+    }
+
+    private val dlC = c.getColor(R.color.dl)
+    private val dlSoftC = c.getColor(R.color.dl_soft)
+    private val hourglass = c.getDrawable(R.drawable.ic_s_hourglass)?.mutate()
+
+    private fun dlColor(t: Task) = if (Deadline.overdue(t, System.currentTimeMillis())) urgent else dlC
+
+    private fun drawDeadlineLine(canvas: Canvas, t: Task) {
+        val cy = yOf(Clock.minuteOf(t.reminder))
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = context.pxf(1.5f); paint.pathEffect = dash
+        paint.color = dlColor(t); paint.alpha = if (t.done) 90 else 200
+        canvas.drawLine(axisX, cy, width - rightPad, cy, paint)
+        paint.pathEffect = null; paint.alpha = 255
+    }
+
+    private fun drawDeadlinePill(canvas: Canvas, t: Task) {
+        val m = Clock.minuteOf(t.reminder)
+        val cy = yOf(m)
+        val col = dlColor(t)
+        val a = if (t.done) 140 else 255
+        val txt = Clock.hhmm(m)
+        smallP.typeface = MEDIUM
+        val tw = smallP.measureText(txt)
+        smallP.typeface = null
+        val title = TextUtils.ellipsize(t.title, smallP, context.pxf(170) - tw - context.pxf(40), TextUtils.TruncateAt.END).toString()
+        val full = context.pxf(8 + 14 + 6) + tw + context.pxf(6) + smallP.measureText(title) + context.pxf(10)
+        r.set(width - rightPad - full, cy - context.pxf(13), width - rightPad, cy + context.pxf(13))
+        paint.style = Paint.Style.FILL; paint.color = cardC
+        canvas.drawRoundRect(r, r.height() / 2, r.height() / 2, paint)
+        paint.color = if (col == urgent) urgentSoft else dlSoftC; paint.alpha = a
+        canvas.drawRoundRect(r, r.height() / 2, r.height() / 2, paint)
+        paint.style = Paint.Style.STROKE; paint.color = col; paint.alpha = a; paint.strokeWidth = context.pxf(1)
+        canvas.drawRoundRect(r, r.height() / 2, r.height() / 2, paint)
+        paint.alpha = 255
+        hourglass?.setTint(col); hourglass?.alpha = a
+        hourglass?.setBounds((r.left + context.pxf(8)).toInt(), (cy - context.pxf(7)).toInt(), (r.left + context.pxf(22)).toInt(), (cy + context.pxf(7)).toInt())
+        hourglass?.draw(canvas)
+        var x = r.left + context.pxf(28)
+        smallP.typeface = MEDIUM; smallP.color = col; smallP.alpha = a
+        canvas.drawText(txt, x, cy + smallP.textSize * 0.35f, smallP)
+        x += tw + context.pxf(6)
+        smallP.typeface = null; smallP.color = ink; smallP.alpha = a; smallP.isStrikeThruText = t.done
+        canvas.drawText(title, x, cy + smallP.textSize * 0.35f, smallP)
+        smallP.isStrikeThruText = false; smallP.alpha = 255
     }
 
     private fun stateOf(b: Block, today: LocalDate, now: Int): Int {
@@ -852,7 +976,8 @@ class DayTimeline(c: Context) : View(c) {
             if (b.task.id == selected) onTap(b.task) else select(b.task.id)
             return
         }
-        // Reminder pills on the right.
+        // Deadline pills, then reminder pills, on the right.
+        deadlines.firstOrNull { t -> abs(y - yOf(Clock.minuteOf(t.reminder))) < context.pxf(16) && x > width - rightPad - context.pxf(190) }?.let { Haptics.tap(this); onTap(it); return }
         rems.firstOrNull { t -> val cy = yOf(Clock.minuteOf(t.reminder)); abs(y - cy) < context.pxf(16) && x > width - rightPad - context.pxf(150) }?.let { Haptics.tap(this); onTap(it); return }
         if (selected != 0L) { Haptics.tap(this); select(0L); return }
         if (x < x0) return

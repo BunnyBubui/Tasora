@@ -201,40 +201,28 @@ class MainActivity:Activity(){
         findViewById<RecyclerView>(R.id.tasks).post{syncPin()}
         if(focus.taskId>0 && (tasks.none{it.id==focus.taskId&&!it.done} || focus.taskId in adapter.blockedIds))focus.stop("งานเสร็จ ถูกลบ หรือรองานก่อนหน้า")
     }
-    /** v0.11: "วันนี้มีนัด" under the goal card, only on days with an appointment still to come. */
+    /**
+     * v0.14 / v0.15: under the goal card, "นัดถัดไป" and "เดตไลน์ถัดไป", the nearer one on top.
+     * Each has a track from today to its date. Tapping opens the list of all of them (or the day, when there is only one).
+     */
     private fun paintAppointments(){
         val slot=header.findViewById<FrameLayout>(R.id.appt_slot)
         val now=System.currentTimeMillis()
-        val today=java.time.LocalDate.now()
-        val list=tasks.filter{it.isAppointment&&it.hasRange()&&Clock.dayOf(it.start)==today}
-        val allDay=list.filter{it.allDay}
-        val coming=list.filter{!it.allDay&&it.end>now}.sortedBy{it.start}
+        val appts=Ahead.appointments(tasks,now)
+        val dls=Ahead.deadlines(tasks)
         slot.removeAllViews()
-        if(coming.isEmpty()&&allDay.isEmpty()){slot.visibility=View.GONE;return}
+        if(appts.isEmpty()&&dls.isEmpty()){slot.visibility=View.GONE;return}
         slot.visibility=View.VISIBLE
-        val ap=getColor(R.color.appt);val soft=getColor(R.color.appt_soft)
-        val first=coming.firstOrNull()
-        val main=if(first!=null)Clock.hhmm(Clock.minuteOf(first.start))+" "+first.title else allDay.first().title+" ทั้งวัน"
-        val rest=(coming.drop(if(first!=null)1 else 0).map{it.title}+allDay.drop(if(first!=null)0 else 1).map{it.title+" ทั้งวัน"})
-        val count=coming.size+allDay.size
-        val row=LinearLayout(this).apply{
-            gravity=Gravity.CENTER_VERTICAL;setPadding(px(12),0,px(10),0)
-            background=rounded(getColor(R.color.card),pxf(22),px(1),soft)
-            isClickable=true;isFocusable=true
-            addView(FrameLayout(context).apply{background=rounded(soft,pxf(14));addView(icon(R.drawable.ic_s_appt,ap,22),FrameLayout.LayoutParams(px(22),px(22),Gravity.CENTER))},LinearLayout.LayoutParams(px(40),px(40)))
-            val col=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL;setPadding(px(12),0,px(8),0)}
-            col.addView(text("วันนี้มีนัด",12f,ap,true))
-            col.addView(text(main,15f,getColor(R.color.ink),true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
-            if(rest.isNotEmpty())col.addView(text("และอีก "+rest.size+" นัด "+rest.joinToString(" "),12f,getColor(R.color.muted)).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
-            addView(col,LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
-            addView(text(count.toString()+" นัด",13f,getColor(R.color.on_accent),true).apply{gravity=Gravity.CENTER;background=rounded(ap,pxf(14));setPadding(px(10),0,px(10),0)},LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,px(28)))
-            addView(icon(R.drawable.ic_chevron,getColor(R.color.muted),18).apply{rotation=-90f})
-            contentDescription="วันนี้มีนัด "+main+if(rest.isNotEmpty())" และอีก "+rest.size+" นัด" else ""
-            setOnClickListener{Haptics.tap(it);startActivity(Intent(this@MainActivity,DayActivity::class.java))}
-            pressable()
-        }
-        slot.addView(row,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,px(64)))
+        val strips=ArrayList<Pair<Long,View>>()
+        appts.firstOrNull()?.let{a->strips.add(a.start to AheadUi.appointmentStrip(this,a,appts.size-1,now){
+            if(appts.size==1)openDay(Clock.dayOf(a.start)) else AheadSheet(this,false,appts){t->openDay(Clock.dayOf(t.start))}.open()})}
+        dls.firstOrNull()?.let{d->strips.add((if(Deadline.overdue(d,now))Long.MIN_VALUE else d.dueAt()) to AheadUi.deadlineStrip(this,d,dls.size-1,now){
+            if(dls.size==1)openDay(Clock.dayOf(d.reminder)) else AheadSheet(this,true,dls){t->openDay(Clock.dayOf(t.reminder))}.open()})}
+        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        strips.sortedBy{it.first}.forEachIndexed{i,(_,v)->box.addView(v,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT).apply{if(i>0)topMargin=px(8)})}
+        slot.addView(box,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
     }
+    private fun openDay(d:java.time.LocalDate){startActivity(Intent(this,DayActivity::class.java).putExtra("day",d.toEpochDay()))}
     private fun renderAnimated(){val list=findViewById<RecyclerView>(R.id.tasks);adapter.animateNext=true;render();list.postDelayed({adapter.animateNext=false},700)}
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun edit(task:Task?,parent:Long)=openSheet(task,parent,task!=null)
@@ -293,7 +281,7 @@ class MainActivity:Activity(){
         add("flow",if(hasKids)"ดูขั้นตอนงาน" else "เปิดหน้างาน",R.drawable.ic_flow)
         add("edit","แก้ไข",R.drawable.ic_s_edit)
         add("add","เพิ่มงานย่อย",R.drawable.ic_add_line)
-        add("move","ย้ายไปยังงานอื่น",R.drawable.ic_s_move)
+        if(!task.isDeadline)add("move","ย้ายไปยังงานอื่น",R.drawable.ic_s_move)
         add("focus","เริ่ม Focus",R.drawable.ic_s_focus)
         add("pre","งานที่ต้องเสร็จก่อน",R.drawable.ic_s_link)
         add("delete","ลบงาน",R.drawable.ic_s_trash,true)
@@ -455,7 +443,8 @@ class MainActivity:Activity(){
                     addView(FrameLayout(context).apply{addView(CheckDot(context,24),FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,FrameLayout.LayoutParams.WRAP_CONTENT,Gravity.CENTER))},LinearLayout.LayoutParams(px(44),px(44)))
                     val col=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL}
                     col.addView(text(t.title,15f,getColor(R.color.ink)))
-                    val info=listOfNotNull("P"+t.priority,if(t.reminder>0)(if(late)"เลยกำหนด "+When.short(t.reminder) else When.short(t.reminder)) else null).joinToString("   ")
+                    val at=if(t.isDeadline)Deadline.dueLabel(t) else When.short(t.reminder)
+                    val info=listOfNotNull(if(t.isDeadline)"เดตไลน์" else "P"+t.priority,if(t.reminder>0)(if(late)"เลยกำหนด "+at else at) else null).joinToString("   ")
                     col.addView(text(info,12f,getColor(if(late)R.color.urgent else R.color.muted)))
                     addView(col,LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
                     addView(icon(R.drawable.ic_chevron,getColor(R.color.muted),18).apply{rotation=-90f})

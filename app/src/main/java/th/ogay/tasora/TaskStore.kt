@@ -69,7 +69,7 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
         val ok=start>0&&end>start
         val v=ContentValues().apply { put("title",title);put("detail",detail);put("reminder",reminder);put("priority",priority);put("category",category);put("focus_lock",if(focusLock)1 else 0);put("repeat_days",repeat);put("advance_minutes",advance)
             put("start_at",if(ok)start else 0L);put("end_at",if(ok)end else 0L);put("why",why.take(200));put("scene",scene.take(200))
-            put("kind",if(kind==Task.APPOINTMENT)1 else 0);put("all_day",if(kind==Task.APPOINTMENT&&allDay&&ok)1 else 0) }
+            put("kind",kind.coerceIn(0,2));put("all_day",if((kind==Task.APPOINTMENT&&allDay&&ok)||(kind==Task.DEADLINE&&allDay))1 else 0) }
         if(id!=null){ require(repeat==0 || all().none{it.prerequisite==id}){"Recurring tasks cannot be prerequisites"}; writableDatabase.update("tasks",v,"id=?",arrayOf(id.toString()));return id }
         v.put("parent",parent); v.put("position",nextPosition(parent))
         return writableDatabase.insertOrThrow("tasks",null,v)
@@ -162,7 +162,7 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
                 while(iter.hasNext()){
                     val o=iter.next();val old=o.optLong("parent");if(old in original && old !in ids)continue
                     val parent=ids[old]?:if(keepExternalParent && old in existing)old else 0L
-                    val id=save(null,parent,o.getString("title").take(1000),o.optString("detail").take(20000),o.optLong("reminder").coerceIn(0L,4102444800000L),o.optInt("priority",2).coerceIn(0,4),o.optString("category","อื่นๆ").take(80),o.optBoolean("focusLock"),o.optInt("repeat").takeIf{it==1||it==7||it==365}?:0,o.optInt("advance").coerceIn(0,1440),o.optLong("start").coerceIn(0L,4102444800000L),o.optLong("end").coerceIn(0L,4102444800000L),o.optString("why").take(200),o.optString("scene").take(200),o.optInt("kind").coerceIn(0,1),o.optBoolean("allDay"))
+                    val id=save(null,parent,o.getString("title").take(1000),o.optString("detail").take(20000),o.optLong("reminder").coerceIn(0L,4102444800000L),o.optInt("priority",2).coerceIn(0,4),o.optString("category","อื่นๆ").take(80),o.optBoolean("focusLock"),o.optInt("repeat").takeIf{it==1||it==7||it==365}?:0,o.optInt("advance").coerceIn(0,1440),o.optLong("start").coerceIn(0L,4102444800000L),o.optLong("end").coerceIn(0L,4102444800000L),o.optString("why").take(200),o.optString("scene").take(200),o.optInt("kind").coerceIn(0,2),o.optBoolean("allDay"))
                     flag(id,"done",o.optBoolean("done"));flag(id,"collapsed",o.optBoolean("collapsed"));ids[o.getLong("id")]=id;iter.remove()
                 }
                 require(pending.size<before){"Invalid task cycle"}

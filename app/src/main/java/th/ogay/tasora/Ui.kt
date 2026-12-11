@@ -128,6 +128,8 @@ class CheckDot(c: Context, private val sizeDp: Int) : View(c) {
         style = Paint.Style.STROKE; color = c.getColor(R.color.on_accent); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     private val path = Path()
+    /** v0.15: an amber ring for a deadline, red once it is overdue. */
+    fun tint(ringColor: Int) { ring.color = ringColor; invalidate() }
     override fun onMeasure(w: Int, h: Int) { val s = context.px(sizeDp); setMeasuredDimension(s, s) }
     override fun onDraw(canvas: Canvas) {
         val s = width / 24f

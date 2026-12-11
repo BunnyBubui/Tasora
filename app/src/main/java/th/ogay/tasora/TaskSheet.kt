@@ -118,7 +118,19 @@ class TaskSheet(
     private lateinit var allDaySwitch: ToggleSwitch
     private val apptWhen = act.text("", 13f, act.getColor(R.color.appt), true)
     private val appt: Boolean get() = kind == Task.APPOINTMENT
+    // v0.15 deadline: due time (00:00 of the day when all-day) and the chosen alerts, one bit per Deadline.names entry.
+    private val deadline: Boolean get() = kind == Task.DEADLINE
+    private var due = if (task?.isDeadline == true) task.reminder else 0L
+    private var alerts = if (task?.isDeadline == true) task.advance else Deadline.DEFAULT
+    private val deadlineOnly = ArrayList<View>()
+    private val notDeadline = ArrayList<View>()
+    private val dueBox = FrameLayout(act)
+    private val alertChips = ArrayList<TextView>()
+    private val alertNote = act.text("ไม่ได้เลือก จะไม่มีการแจ้งเตือน", 13f, act.getColor(R.color.muted))
+    private lateinit var allDayRow: View
+    private var kindSeg: Segmented? = null
     private fun heading(): String = when {
+        deadline -> if (task != null) "แก้ไขเดตไลน์" else "เดตไลน์ใหม่"
         appt -> if (task != null) "แก้ไขนัด" else "นัดใหม่"
         task != null -> "แก้ไขงาน"
         parentId != 0L -> "งานย่อยใหม่"
@@ -470,9 +482,9 @@ class TaskSheet(
         form.addView(titleField, LinearLayout.LayoutParams(MATCH, dp(56)))
         errorText.visibility = View.GONE
         form.addView(errorText, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(18), dp(6), 0, 0) })
-        if (canBeAppt) form.addView(Segmented(c, listOf("งาน", "นัด"), kind, 40, 20, 15f,
-            listOf("งาน ต้องลงมือทำแล้วติ๊กเมื่อเสร็จ", "นัด แค่ต้องไปให้ถึงตามเวลา"),
-            pillColor = { i -> c.getColor(if (i == 1) R.color.appt else R.color.accent) }) { i -> setKind(i) },
+        if (topLevel) form.addView(Segmented(c, listOf("งาน", "นัด", "เดตไลน์"), kind.coerceIn(0, 2), 40, 20, 15f,
+            listOf("งาน ต้องลงมือทำแล้วติ๊กเมื่อเสร็จ", "นัด แค่ต้องไปให้ถึงตามเวลา", "เดตไลน์ ต้องเสร็จก่อนวันครบกำหนด"),
+            pillColor = { i -> c.getColor(when (i) { 1 -> R.color.appt; 2 -> R.color.dl; else -> R.color.accent }) }) { i -> setKind(i) }.also { kindSeg = it },
             LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
 
         if (topLevel) {
@@ -485,8 +497,13 @@ class TaskSheet(
         rangeLabel = label("เวลาทำ", 16)
         form.addView(rangeLabel)
         form.addView(rangeBox, LinearLayout.LayoutParams(MATCH, WRAP))
+        notDeadline.add(rangeLabel); notDeadline.add(rangeBox)
+        val dueLabel = label("ครบกำหนด", 16)
+        form.addView(dueLabel)
+        form.addView(dueBox, LinearLayout.LayoutParams(MATCH, WRAP))
+        deadlineOnly.add(dueLabel); deadlineOnly.add(dueBox)
         allDaySwitch = ToggleSwitch(c, allDay)
-        val allDayRow = LinearLayout(c).apply {
+        allDayRow = LinearLayout(c).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(18), 0, dp(16), 0)
             background = rounded(card, c.pxf(20))
@@ -498,8 +515,31 @@ class TaskSheet(
         }
         form.addView(allDayRow, LinearLayout.LayoutParams(MATCH, dp(52)).apply { topMargin = dp(8) })
         form.addView(apptWhen, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), dp(10), dp(4), 0) })
-        apptOnly.add(allDayRow); apptOnly.add(apptWhen)
+        apptOnly.add(apptWhen)
         paintRange()
+
+        // v0.15 deadline alerts: any number of chips can be on at once.
+        val alertLabel = label("แจ้งเตือน")
+        form.addView(alertLabel)
+        val alertWrap = WrapLayout(c, dp(8))
+        Deadline.names.forEachIndexed { i, t ->
+            val chip = c.text(t, 14f, ink).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(14), 0, dp(14), 0)
+                height = dp(40)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { v -> alerts = alerts xor (1 shl i); Haptics.toggle(v, (alerts and (1 shl i)) != 0); paintAlerts() }
+                pressable()
+            }
+            alertChips.add(chip)
+            alertWrap.addView(chip, ViewGroup.LayoutParams(WRAP, dp(40)))
+        }
+        form.addView(alertWrap, LinearLayout.LayoutParams(MATCH, WRAP))
+        form.addView(alertNote, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(4), dp(8), 0, 0) })
+        deadlineOnly.add(alertLabel); deadlineOnly.add(alertWrap)
+        paintDue()
+        paintAlerts()
 
         // Reminder chips. "ไม่ตั้ง" replaces the old clear-reminder button.
         val whenLabel = label("แจ้งเตือน")
@@ -599,7 +639,7 @@ class TaskSheet(
             drop.show(row, title, items, selected, widthDp = 232, alignRight = true,
                 onClose = { row.setBackgroundColor(Color.TRANSPARENT) }, pick = pick)
         }
-        group.addView(option("หมวดหมู่", catValue) { row ->
+        val catRow = option("หมวดหมู่", catValue) { row ->
             val list = (categories + category).distinct()
             menuFrom(row, "หมวดหมู่", list.map { DropMenu.Item(it, R.drawable.ic_s_tag) } + DropMenu.Item("พิมพ์หมวดใหม่", R.drawable.ic_add_line), list.indexOf(category)) { i ->
                 if (i < list.size) {
@@ -607,16 +647,23 @@ class TaskSheet(
                     catValue.text = category
                 } else typeCategory { name -> category = name; catValue.text = name }
             }
-        }, LinearLayout.LayoutParams(MATCH, dp(56)))
-        group.addView(rule(), LinearLayout.LayoutParams(MATCH, dp(1)))
-        group.addView(option("ทำซ้ำ", repValue) { row ->
+        }
+        group.addView(catRow, LinearLayout.LayoutParams(MATCH, dp(56)))
+        // A deadline has no repeat and no single advance reminder: its alerts are the chips above.
+        val repRule = rule()
+        group.addView(repRule, LinearLayout.LayoutParams(MATCH, dp(1)))
+        val repRow = option("ทำซ้ำ", repValue) { row ->
             val list = if (appt) repeats else repeats.take(3)
             menuFrom(row, "การทำซ้ำ", list.map { DropMenu.Item(it, R.drawable.ic_s_repeat) }, repeatIndex) { i -> repeatIndex = i; repValue.text = repeats[i]; paintApptWhen() }
-        }, LinearLayout.LayoutParams(MATCH, dp(56)))
-        group.addView(rule(), LinearLayout.LayoutParams(MATCH, dp(1)))
-        group.addView(option("เตือนล่วงหน้า", advValue) { row ->
+        }
+        group.addView(repRow, LinearLayout.LayoutParams(MATCH, dp(56)))
+        val advRule = rule()
+        group.addView(advRule, LinearLayout.LayoutParams(MATCH, dp(1)))
+        val advRow = option("เตือนล่วงหน้า", advValue) { row ->
             menuFrom(row, "การเตือนล่วงหน้า", advances.map { DropMenu.Item(it, R.drawable.ic_s_clock) }, advanceIndex) { i -> advanceIndex = i; advValue.text = advances[i]; paintApptWhen() }
-        }, LinearLayout.LayoutParams(MATCH, dp(56)))
+        }
+        group.addView(advRow, LinearLayout.LayoutParams(MATCH, dp(56)))
+        notDeadline.add(repRule); notDeadline.add(repRow); notDeadline.add(advRule); notDeadline.add(advRow)
         val lockRule = rule()
         group.addView(lockRule, LinearLayout.LayoutParams(MATCH, dp(1)))
         lockSwitch = ToggleSwitch(c, lock)
@@ -646,23 +693,48 @@ class TaskSheet(
 
     private fun setKind(i: Int) {
         if (i == kind) return
+        if (i == Task.APPOINTMENT && !canBeAppt) {
+            Haptics.reject(titleField)
+            Toaster.show(act, "งานที่มีงานย่อยหรือเป็นเงื่อนไขของงานอื่นเปลี่ยนเป็นนัดไม่ได้")
+            kindSeg?.select(kind, true)
+            return
+        }
+        // All-day means a different thing for each kind, so it starts off again.
+        if (allDay) {
+            allDay = false
+            allDaySwitch.set(false, false)
+            if (appt) { rangeStart = 0L; rangeEnd = 0L }
+            if (deadline && due > 0) due = Clock.at(Clock.dayOf(due), 17 * 60)
+        }
         kind = i
         hideKeyboard()
-        if (appt) {
-            if (rangeStart == 0L) {
-                val s = minOf(1380, (Clock.nowMinute() / 60 + 1) * 60)
-                val d = java.time.LocalDate.now()
-                rangeStart = Clock.at(d, s); rangeEnd = Clock.at(d, s + 60)
+        when (kind) {
+            Task.APPOINTMENT -> {
+                if (rangeStart == 0L) {
+                    val s = minOf(1380, (Clock.nowMinute() / 60 + 1) * 60)
+                    val d = java.time.LocalDate.now()
+                    rangeStart = Clock.at(d, s); rangeEnd = Clock.at(d, s + 60)
+                }
+                if (task == null || task.kind != Task.APPOINTMENT) { advanceIndex = 2; advValue.text = advances[advanceIndex] }
             }
-            if (task == null || task.kind != Task.APPOINTMENT) { advanceIndex = if (allDay) 0 else 2; advValue.text = advances[advanceIndex] }
-        } else {
-            if (repeatIndex == 3) { repeatIndex = 0; repValue.text = repeats[0] }
-            if (allDay) { allDay = false; allDaySwitch.set(false, false); rangeStart = 0L; rangeEnd = 0L }
+            Task.DEADLINE -> {
+                if (due == 0L) due = Clock.at(java.time.LocalDate.now().plusDays(1), 17 * 60)
+                if (repeatIndex > 0) { repeatIndex = 0; repValue.text = repeats[0] }
+            }
+            else -> if (repeatIndex == 3) { repeatIndex = 0; repValue.text = repeats[0] }
         }
         applyKind(true)
     }
 
     private fun setAllDay(on: Boolean) {
+        if (deadline) {
+            allDay = on
+            allDaySwitch.set(on, true)
+            val d = if (due > 0) Clock.dayOf(due) else java.time.LocalDate.now().plusDays(1)
+            due = if (on) Clock.startOf(d) else Clock.at(d, 17 * 60)
+            paintDue()
+            return
+        }
         allDay = on
         allDaySwitch.set(on, true)
         val d = if (rangeStart > 0) Clock.dayOf(rangeStart) else java.time.LocalDate.now()
@@ -679,16 +751,20 @@ class TaskSheet(
     private fun applyKind(animate: Boolean) {
         headingText.text = heading()
         rangeLabel.text = if (appt) "เวลานัด" else "เวลาทำ"
-        hintText.text = if (appt) "ปัดขึ้นเพื่อใส่รายละเอียด หมวดหมู่ และการทำซ้ำ" else "ปัดขึ้นเพื่อใส่รายละเอียด หมวดหมู่ และ Focus"
-        titleField.hint = if (appt) "ชื่อนัด" else "ชื่องาน"
+        hintText.text = when { deadline -> "ปัดขึ้นเพื่อใส่รายละเอียดและหมวดหมู่"; appt -> "ปัดขึ้นเพื่อใส่รายละเอียด หมวดหมู่ และการทำซ้ำ"; else -> "ปัดขึ้นเพื่อใส่รายละเอียด หมวดหมู่ และ Focus" }
+        titleField.hint = when { deadline -> "ชื่อเดตไลน์"; appt -> "ชื่อนัด"; else -> "ชื่องาน" }
         fun show(v: View, on: Boolean) {
             if ((v.visibility == View.VISIBLE) == on) return
             if (!animate || Motion.reduced(act)) { v.visibility = if (on) View.VISIBLE else View.GONE; return }
             if (on) { v.visibility = View.VISIBLE; v.alpha = 0f; v.translationY = -act.pxf(6); v.animate().alpha(1f).translationY(0f).setInterpolator(Curves.MENU).setDuration(360).start() }
             else v.animate().alpha(0f).setDuration(140).withEndAction { v.visibility = View.GONE; v.alpha = 1f }.start()
         }
-        taskOnly.forEach { show(it, !appt) }
+        taskOnly.forEach { show(it, kind == Task.TASK) }
         apptOnly.forEach { show(it, appt) }
+        notDeadline.forEach { show(it, !deadline) }
+        deadlineOnly.forEach { show(it, deadline) }
+        show(allDayRow, appt || deadline)
+        alertNote.visibility = if (deadline && alerts == 0) View.VISIBLE else View.GONE
         if (animate) Haptics.tick(titleField)
         paintRange()
         paintWhen()
@@ -721,6 +797,74 @@ class TaskSheet(
             name.isNotEmpty()
         }
         field.post { field.requestFocus(); (act.getSystemService(Activity.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, 0) }
+    }
+
+    // ---------------------------------------------------------------- v0.15 deadline
+
+    private fun paintDue() {
+        val c = act
+        dueBox.removeAllViews()
+        val row = LinearLayout(c).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), 0, dp(12), 0)
+            background = rounded(c.getColor(R.color.card), c.pxf(20))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { Haptics.tap(it); chooseDue() }
+            pressable(0.985f)
+        }
+        row.addView(FrameLayout(c).apply {
+            background = rounded(c.getColor(R.color.dl_soft), c.pxf(14))
+            addView(c.icon(R.drawable.ic_s_hourglass, c.getColor(R.color.dl), 22), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
+        if (due > 0) {
+            val d = Clock.dayOf(due)
+            val big = if (allDay) "ทั้งวัน" else Clock.hhmm(Clock.minuteOf(due))
+            col.addView(c.text(Clock.dayLabel(d), 13f, c.getColor(R.color.muted)))
+            col.addView(c.text(big, 20f, c.getColor(R.color.ink), true))
+            row.addView(col, lp(0, WRAP, 1f))
+            val now = System.currentTimeMillis()
+            val days = Ahead.days(java.time.LocalDate.now(), d)
+            row.addView(AheadUi.pill(c, Ahead.until(now, due, allDay), Ahead.strong(days), AheadTheme.deadline(c)), lp(WRAP, dp(28)))
+            row.contentDescription = "ครบกำหนด " + Clock.dayLabel(d) + " " + big
+        } else {
+            col.addView(c.text("ยังไม่ตั้งวันครบกำหนด", 15f, c.getColor(R.color.ink), true))
+            row.addView(col, lp(0, WRAP, 1f))
+            row.contentDescription = "ตั้งวันครบกำหนด"
+        }
+        row.addView(c.icon(R.drawable.ic_chevron, c.getColor(R.color.muted), 18).apply { rotation = -90f })
+        dueBox.addView(row, FrameLayout.LayoutParams(MATCH, dp(72)))
+    }
+
+    private fun chooseDue() {
+        hideKeyboard()
+        val d0 = if (due > 0) Clock.dayOf(due) else java.time.LocalDate.now().plusDays(1)
+        DatePickerDialog(act, { _, y, m, dd ->
+            val d = java.time.LocalDate.of(y, m + 1, dd)
+            if (allDay) { due = Clock.startOf(d); paintDue() }
+            else {
+                val m0 = if (due > 0) Clock.minuteOf(due) else 17 * 60
+                TimePickerDialog(act, { _, h, min -> due = Clock.at(d, h * 60 + min); paintDue() }, m0 / 60, m0 % 60, true).show()
+            }
+        }, d0.year, d0.monthValue - 1, d0.dayOfMonth).show()
+    }
+
+    private fun paintAlerts() {
+        val c = act
+        alertChips.forEachIndexed { i, chip ->
+            val on = (alerts and (1 shl i)) != 0
+            chip.background = if (on) rounded(c.getColor(R.color.dl_soft), c.pxf(20), dp(1.5f), c.getColor(R.color.dl))
+            else rounded(c.getColor(R.color.card), c.pxf(20), dp(1), c.getColor(R.color.line))
+            chip.setTextColor(c.getColor(if (on) R.color.dl_txt else R.color.ink))
+            chip.typeface = if (on) MEDIUM else android.graphics.Typeface.DEFAULT
+            val tick = if (on) c.getDrawable(R.drawable.ic_check)?.mutate()?.apply { setBounds(0, 0, dp(16), dp(16)); setTint(c.getColor(R.color.dl_txt)) } else null
+            chip.setCompoundDrawablesRelative(tick, null, null, null)
+            chip.compoundDrawablePadding = dp(6)
+            chip.isSelected = on
+            chip.contentDescription = Deadline.names[i] + if (on) ", เลือกอยู่" else ""
+        }
+        alertNote.visibility = if (deadline && alerts == 0) View.VISIBLE else View.GONE
     }
 
     // ---------------------------------------------------------------- why and the time range
@@ -879,7 +1023,11 @@ class TaskSheet(
             if (snap == Snap.FULL) body.smoothScrollTo(0, 0)
             return
         }
-        val values = if (appt) Values(
+        val values = if (deadline) Values(
+            name, detailField.text.toString().trim(), due, task?.priority ?: 2,
+            category.ifBlank { "อื่นๆ" }.take(80), false, 0, alerts,
+            0L, 0L, task?.why.orEmpty(), task?.scene.orEmpty(), Task.DEADLINE, allDay
+        ) else if (appt) Values(
             name, detailField.text.toString().trim(), apptReminder(), task?.priority ?: 2,
             category.ifBlank { "อื่นๆ" }.take(80), false, repeatDays[repeatIndex], listOf(0, 15, 60, 1440)[advanceIndex],
             rangeStart, rangeEnd, task?.why.orEmpty(), task?.scene.orEmpty(), Task.APPOINTMENT, allDay
