@@ -106,7 +106,13 @@ class MainActivity:Activity(){
                 h.itemView.animate().scaleX(1f).scaleY(1f).setInterpolator(Motion.SPRING).setDuration(420).start()
                 if(moved){moved=false;Haptics.dragEnd(h.itemView);val ids=adapter.cards.map{it.task.id};change{store.reorder(0L,ids)}}
             }
-            override fun onSwiped(h:RecyclerView.ViewHolder,direction:Int){val p=h.bindingAdapterPosition;if(p in adapter.cards.indices){val task=adapter.cards[p].task;val at=IntArray(2);list.getLocationOnScreen(at);val rect=Rect(at[0],at[1]+h.itemView.top,at[0]+list.width,at[1]+h.itemView.bottom);adapter.notifyItemChanged(p);menu(task,list,rect)}else render()}
+            override fun onSwiped(h:RecyclerView.ViewHolder,direction:Int){
+                val v=h.itemView;val p=h.bindingAdapterPosition
+                if(p in adapter.cards.indices){val task=adapter.cards[p].task;val at=IntArray(2);list.getLocationOnScreen(at);val rect=Rect(at[0],at[1]+v.top,at[0]+list.width,at[1]+v.bottom);adapter.notifyItemChanged(p);menu(task,list,rect)}else render()
+                // The helper parks a swiped row off screen and resets it only after the row is detached from the list. This row stays (the swipe opens a menu),
+                // and with no item animator it is rebound in place, so without this it stays invisible and leaves an empty slot until the app is reopened.
+                if(Motion.reduced(this@MainActivity))v.translationX=0f else v.animate().translationX(0f).setInterpolator(Motion.SPRING).setDuration(420).start()
+            }
         })
         helper.attachToRecyclerView(list)
         // The goal and overview cards are the first row of the list, so they scroll away with it. Once the goal card is out of sight a thin strip stays pinned on top.
