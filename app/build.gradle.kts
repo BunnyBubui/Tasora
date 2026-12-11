@@ -6,11 +6,11 @@ android {
     namespace = "th.ogay.tasora"
     compileSdk = 35
     defaultConfig {
-        applicationId = "th.ogay.tasora"
+        applicationId = "com.app.tasora"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "1.0.2"
+        versionCode = 24
+        versionName = "1.0.3"
     }
     // The signing key comes from the environment (CI writes it from GitHub secrets), never from the repository.
     // With one fixed key, each new build installs over the last one without losing data.
