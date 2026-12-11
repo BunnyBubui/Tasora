@@ -65,10 +65,42 @@ class AheadTest {
 
     @Test fun lateAndSoonWords() {
         val due = Clock.at(today.minusDays(1), 17 * 60)
-        assertEquals("เลย 1 วัน", Ahead.dueIn(Clock.at(today, 9 * 60), deadline(1, due)))
+        assertEquals("เลย 16 ชม.", Ahead.dueIn(Clock.at(today, 9 * 60), deadline(1, due)))
         val later = Clock.at(today, 17 * 60)
         assertEquals("อีก 6 ชม.", Ahead.dueIn(Clock.at(today, 11 * 60), deadline(2, later)))
         assertEquals("อีก 7 วัน", Ahead.dueIn(Clock.at(today, 11 * 60), deadline(3, Clock.at(today.plusDays(7), 17 * 60))))
+    }
+
+    @Test fun deadlineCountsRealHoursAndMinutes() {
+        val now = Clock.at(today, 22 * 60)
+        // tomorrow 08:00 is only 10 hours away, not "tomorrow"
+        assertEquals("อีก 10 ชม.", Ahead.dueIn(now, deadline(1, Clock.at(today.plusDays(1), 8 * 60))))
+        assertEquals("อีก 3 ชม. 20 นาที", Ahead.dueIn(now, deadline(2, now + (3 * 60 + 20) * 60000L)))
+        assertEquals("อีก 9 นาที", Ahead.dueIn(now, deadline(3, now + 9 * 60000L)))
+        assertEquals("อีก 1 นาที", Ahead.dueIn(now, deadline(4, now + 1000L)))
+        assertEquals("อีก 1 ชม.", Ahead.dueIn(now, deadline(5, now + 60 * 60000L)))
+    }
+
+    @Test fun deadlineCountsDaysWithHours() {
+        val now = Clock.at(today, 9 * 60)
+        assertEquals("อีก 1 วัน", Ahead.dueIn(now, deadline(1, now + 24 * 60 * 60000L)))
+        assertEquals("อีก 2 วัน 5 ชม.", Ahead.dueIn(now, deadline(2, now + (2 * 24 + 5) * 60 * 60000L)))
+        assertEquals("อีก 6 วัน 23 ชม.", Ahead.dueIn(now, deadline(3, now + (6 * 24 + 23) * 60 * 60000L)))
+        assertEquals("อีก 7 วัน", Ahead.dueIn(now, deadline(4, now + (7 * 24 + 5) * 60 * 60000L)))
+    }
+
+    @Test fun lateDeadlineCountsRealTime() {
+        val now = Clock.at(today, 12 * 60)
+        assertEquals("เลย 5 นาที", Ahead.dueIn(now, deadline(1, now - 5 * 60000L)))
+        assertEquals("เลย 2 ชม. 30 นาที", Ahead.dueIn(now, deadline(2, now - 150 * 60000L)))
+        assertEquals("เลย 1 วัน 2 ชม.", Ahead.dueIn(now, deadline(3, now - 26 * 60 * 60000L)))
+    }
+
+    @Test fun spanNeverShowsNegative() {
+        assertEquals("0 นาที", Ahead.span(0L))
+        assertEquals("0 นาที", Ahead.span(-5000L))
+        assertEquals("59 นาที", Ahead.span(59 * 60000L))
+        assertEquals("1 ชม.", Ahead.span(60 * 60000L))
     }
 
     @Test fun nextItemsSkipDoneAndEnded() {

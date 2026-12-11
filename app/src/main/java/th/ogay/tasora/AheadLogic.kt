@@ -93,10 +93,31 @@ object Ahead {
         }
     }
 
-    /** How long until a deadline, or how late it is: "อีก 7 วัน", "อีก 6 ชม.", "เลย 1 วัน". */
+    /**
+     * A length of real time for a deadline: "9 นาที", "3 ชม. 20 นาที", "2 วัน 5 ชม.", "9 วัน".
+     * Minutes round up, and hours stop mattering once it is a week or more.
+     */
+    fun span(ms: Long): String {
+        val min = ((ms + 59999) / 60000).toInt().coerceAtLeast(0)
+        val d = min / 1440
+        val h = (min % 1440) / 60
+        val m = min % 60
+        return when {
+            d >= 7 -> "$d วัน"
+            d >= 1 -> if (h > 0) "$d วัน $h ชม." else "$d วัน"
+            h >= 1 -> if (m > 0) "$h ชม. $m นาที" else "$h ชม."
+            else -> "$m นาที"
+        }
+    }
+
+    /**
+     * How long until a deadline, or how late it is, counted in real time:
+     * "อีก 3 ชม. 20 นาที", "อีก 2 วัน 5 ชม.", "เลย 1 วัน 2 ชม.". A deadline set for a whole day keeps the day words.
+     */
     fun dueIn(now: Long, t: Task): String {
         val due = t.dueAt()
         val today = Clock.dayOf(now)
+        if (!t.allDay) return if (due < now) "เลย " + span(now - due) else "อีก " + span(due - now)
         if (due < now) {
             val late = days(Clock.dayOf(due), today)
             return if (late >= 1) "เลย $late วัน" else "เลย " + left(now - due)
@@ -105,8 +126,7 @@ object Ahead {
         return when {
             d >= 2 -> "อีก $d วัน"
             d == 1 -> "พรุ่งนี้"
-            t.allDay -> "วันนี้"
-            else -> "อีก " + left(due - now)
+            else -> "วันนี้"
         }
     }
 
