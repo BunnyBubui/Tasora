@@ -9,8 +9,8 @@ android {
         applicationId = "com.app.tasora"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.0.4"
+        versionCode = 26
+        versionName = "1.1.0"
     }
     // The signing key comes from the environment (CI writes it from GitHub secrets), never from the repository.
     // With one fixed key, each new build installs over the last one without losing data.
@@ -46,4 +46,5 @@ dependencies {
     testImplementation("org.json:json:20240303")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.lifecycle:lifecycle-viewmodel:2.8.7")
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
 }

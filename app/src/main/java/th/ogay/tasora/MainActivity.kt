@@ -41,6 +41,7 @@ class MainActivity:Activity(){
     private lateinit var resultBar:ResultBar
     private lateinit var coins:CoinHub
     private lateinit var updates:UpdateHub
+    private lateinit var backup:BackupHub
     private var jarCard:JarCard?=null
     override fun onCreate(state:Bundle?){
         super.onCreate(state);setContentView(R.layout.activity_main)
@@ -143,6 +144,8 @@ class MainActivity:Activity(){
         // v0.16: the coin jar. The card sits under the appointment strips and is left out while the jar is switched off.
         coins=CoinHub(this,store,worker){s->jarCard?.set(s,coins.settings.coinForm);paintCoins()}
         updates=UpdateHub(this);updates.autoCheck()
+        val makeSnapshot:()->(()->String)={val list=tasks;val g=goal?.json();val guard=Protect.load(this).json();val build:()->String={TaskExtras.export(list,g,store.notes(),guard,store.coins(),store.rewards())};build}
+        backup=BackupHub(this,makeSnapshot){raw->change{importRaw(raw,true)}};backup.autoRun()
         val card=JarCard(this,{coins.openJar(tasks)},{form->coins.setSettings(coins.settings.copy(coinForm=form));jarCard?.set(coins.state,form)})
         jarCard=card
         header.findViewById<FrameLayout>(R.id.coin_slot).addView(card,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
@@ -428,6 +431,7 @@ class MainActivity:Activity(){
         add(3,"ส่งออก JSON",R.drawable.ic_s_upload)
         add(4,"นำเข้า JSON",R.drawable.ic_s_download)
         add(8,"วิธีล็อกแอป",R.drawable.ic_lock)
+        add(13,"สำรองข้อมูล",R.drawable.ic_s_backup)
         add(12,updates.waiting?.let{"อัปเดตเป็น $it"}?:"อัปเดตแอป",R.drawable.ic_s_update)
         drop.show(anchor,"เครื่องมือ",items,-1){i->when(keys[i]){
             0->{val cats=listOf("ทุกหมวด")+TaskSaving.categories(tasks)
@@ -442,6 +446,7 @@ class MainActivity:Activity(){
             6->chooseFocus()
             7->dailyOverview()
             12->updates.open()
+            13->backup.open()
             11->coins.openSettings{paintCoins();jarCard?.set(coins.state,coins.settings.coinForm)}
             8->GlassDialog.ask(this,"การล็อกแอป",R.drawable.ic_lock,"เปิดการปักหมุดหน้าจอ (Screen Pinning) ในการตั้งค่าความปลอดภัยของ OPPO แล้วเลือกปักหมุดหน้าจอตอนเริ่ม Focus ถ้ายังไม่ได้ล็อก แอปจะบอกตามจริง\n\nStrict Lock ใช้ได้เฉพาะเมื่อผู้ดูแลอุปกรณ์อนุญาต Tasora ผ่าน Android DPC","เปิดการตั้งค่า",cancel="ปิด"){
                 try{startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))}catch(_:Exception){startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))};true}
@@ -496,20 +501,26 @@ class MainActivity:Activity(){
     }
     override fun onActivityResult(request:Int,result:Int,data:Intent?){
         super.onActivityResult(request,result,data)
+        if(request==BackupHub.REQ){if(::backup.isInitialized)backup.onResult(result,data);return}
         if(result!=RESULT_OK)return
         val uri=data?.data?:return
         if(request==20){val list=tasks;val g=goal?.json();val guard=Protect.load(this).json();worker.execute{try{val snapshot=TaskExtras.export(list,g,store.notes(),guard,store.coins(),store.rewards());contentResolver.openOutputStream(uri,"wt")?.use{it.write(snapshot.toByteArray(Charsets.UTF_8))}?:error("No stream");runOnUiThread{Toaster.show(this,"ส่งออกแล้ว")}}catch(e:Exception){runOnUiThread{Toaster.show(this,"ส่งออกไม่สำเร็จ")}}}}
-        if(request==21)change{val raw=contentResolver.openInputStream(uri)?.use{input->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=input.read(buf);if(n<0)break;out.write(buf,0,n);require(out.size()<=5*1024*1024)};out.toString("UTF-8")}?:error("No stream");val ids=store.importTasks(raw);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}
-            val doc=org.json.JSONObject(raw)
-            try{store.importNotes(doc.optJSONArray("notes"))}catch(_:Exception){}
-            try{if(store.importCoins(doc.optJSONArray("coins"),doc.optJSONArray("rewards"))>0)CoinSettings.markPoured(this)}catch(_:Exception){}
-            runOnUiThread{if(!isDestroyed&&::coins.isInitialized)coins.refresh()}
-            val p=Protect.fromJson(doc.optJSONObject("protect"));val here=Protect.load(this)
-            if(p!=null&&!here.sleepOn&&!here.mealsOn)Protect.save(this,p)
-            val g=try{Goal.fromJson(org.json.JSONObject(raw).optJSONObject("goal"))}catch(_:Exception){null}
-            if(g!=null&&Goal.load(this)==null){Goal.save(this,g);runOnUiThread{if(!isDestroyed)loadGoal()}}}
+        if(request==21)change{val raw=contentResolver.openInputStream(uri)?.use{input->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=input.read(buf);if(n<0)break;out.write(buf,0,n);require(out.size()<=5*1024*1024)};out.toString("UTF-8")}?:error("No stream");importRaw(raw,false)}
+    }
+    /** Brings a backup file into the app. With [replace] the data already here is removed first, as a restore needs. */
+    private fun importRaw(raw:String,replace:Boolean){
+        if(replace){val old=store.all();old.forEach{Reminder.cancel(this,it.id)};if(old.isNotEmpty())store.delete(old.map{it.id}.toSet());store.clearCoinData();store.notes().forEach{store.deleteNote(it.id)}}
+        val ids=store.importTasks(raw);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}
+        val doc=org.json.JSONObject(raw)
+        try{store.importNotes(doc.optJSONArray("notes"))}catch(_:Exception){}
+        try{if(store.importCoins(doc.optJSONArray("coins"),doc.optJSONArray("rewards"))>0||replace)CoinSettings.markPoured(this)}catch(_:Exception){}
+        runOnUiThread{if(!isDestroyed&&::coins.isInitialized)coins.refresh()}
+        val p=Protect.fromJson(doc.optJSONObject("protect"));val here=Protect.load(this)
+        if(p!=null&&(replace||(!here.sleepOn&&!here.mealsOn)))Protect.save(this,p)
+        val g=try{Goal.fromJson(doc.optJSONObject("goal"))}catch(_:Exception){null}
+        if(g!=null&&(replace||Goal.load(this)==null)){Goal.save(this,g);runOnUiThread{if(!isDestroyed)loadGoal()}}
     }
     override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus&&::focus.isInitialized)focus.refresh()}
-    override fun onResume(){super.onResume();if(::focus.isInitialized)focus.resume();if(::goalView.isInitialized)loadGoal();if(::coins.isInitialized){coins.onResume();coins.refresh()};if(loaded)change{}}
+    override fun onResume(){super.onResume();if(::backup.isInitialized)backup.autoRun();if(::focus.isInitialized)focus.resume();if(::goalView.isInitialized)loadGoal();if(::coins.isInitialized){coins.onResume();coins.refresh()};if(loaded)change{}}
     override fun onPause(){drop.dismiss(false);if(::focus.isInitialized)focus.pause();if(::coins.isInitialized)coins.onPause();super.onPause()}
 }
