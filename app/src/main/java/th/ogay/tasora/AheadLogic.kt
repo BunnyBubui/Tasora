@@ -110,6 +110,9 @@ object Ahead {
         }
     }
 
+    /** How many appointments, and how many deadlines, the home screen lists before it offers "see all". */
+    const val HOME_CAP = 5
+
     /** Appointments that have not ended yet, soonest first. */
     fun appointments(tasks: List<Task>, now: Long): List<Task> =
         tasks.filter { it.isAppointment && it.hasRange() && it.end > now }.sortedBy { it.start }

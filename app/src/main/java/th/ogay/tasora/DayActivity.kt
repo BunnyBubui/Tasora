@@ -41,9 +41,9 @@ class DayActivity : Activity() {
     private lateinit var todayBtn: TextView
     private lateinit var week: WeekStrip
     private lateinit var aheadBox: LinearLayout
-    private lateinit var looseBox: LinearLayout
+    private lateinit var looseBox: FlowRow
     private lateinit var looseRow: View
-    private lateinit var allDayBox: LinearLayout
+    private lateinit var allDayBox: FlowRow
     private lateinit var allDayRow: View
     private lateinit var doneAction: View
     private lateinit var scroll: ScrollView
@@ -57,7 +57,7 @@ class DayActivity : Activity() {
     }
 
     private fun dp(n: Number) = px(n)
-    private companion object { const val WEEK_H = 80 }
+    private companion object { const val WEEK_H = 80; const val AHEAD_ROWS = 3 }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -112,15 +112,15 @@ class DayActivity : Activity() {
 
         val loose = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, 0, dp(6)) }
         loose.addView(text("ไม่กำหนด\nเวลา", 11f, muted).apply { setLineSpacing(0f, 0.95f) }, lp(dp(56), WRAP))
-        looseBox = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, dp(16), 0) }
-        loose.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(looseBox) }, lp(0, dp(44), 1f))
+        looseBox = FlowRow(this).apply { setPadding(0, 0, dp(16), 0) }
+        loose.addView(looseBox, lp(0, WRAP, 1f))
         looseRow = loose
         column.addView(loose, LinearLayout.LayoutParams(MATCH, WRAP))
         // v0.11: all-day appointments sit in their own row above the hours.
         val allDay = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, 0, dp(6)) }
         allDay.addView(text("ทั้งวัน", 11f, getColor(R.color.appt), true), lp(dp(56), WRAP))
-        allDayBox = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, dp(16), 0) }
-        allDay.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(allDayBox) }, lp(0, dp(44), 1f))
+        allDayBox = FlowRow(this).apply { setPadding(0, 0, dp(16), 0) }
+        allDay.addView(allDayBox, lp(0, WRAP, 1f))
         allDayRow = allDay
         column.addView(allDay, LinearLayout.LayoutParams(MATCH, WRAP))
 
@@ -315,14 +315,14 @@ class DayActivity : Activity() {
             }, LinearLayout.LayoutParams(MATCH, dp(34)).apply { topMargin = dp(4) })
         }
         val today = LocalDate.now()
-        Ahead.appointments(all, now).firstOrNull()?.let { t ->
+        Ahead.appointments(all, now).filter { Clock.dayOf(it.start) != day }.take(AHEAD_ROWS).forEachIndexed { i, t ->
             val d = Clock.dayOf(t.start)
-            if (d != day) row(AheadTheme.appt(this), "นัดถัดไป", t.title, Ahead.until(now, t.start, t.allDay), Ahead.strong(Ahead.days(today, d)), d)
+            row(AheadTheme.appt(this), if (i == 0) "นัดถัดไป" else "นัด", t.title, Ahead.until(now, t.start, t.allDay), Ahead.strong(Ahead.days(today, d)), d)
         }
-        Ahead.deadlines(all).firstOrNull()?.let { t ->
+        Ahead.deadlines(all).filter { Clock.dayOf(it.reminder) != day }.take(AHEAD_ROWS).forEachIndexed { i, t ->
             val d = Clock.dayOf(t.reminder)
             val late = Deadline.overdue(t, now)
-            if (d != day) row(if (late) AheadTheme.late(this) else AheadTheme.deadline(this), if (late) "เลยกำหนด" else "เดตไลน์ถัดไป", t.title,
+            row(if (late) AheadTheme.late(this) else AheadTheme.deadline(this), if (late) "เลยกำหนด" else if (i == 0) "เดตไลน์ถัดไป" else "เดตไลน์", t.title,
                 Ahead.dueIn(now, t), late || Ahead.strong(Ahead.days(today, d)), d)
         }
         aheadBox.visibility = if (aheadBox.childCount == 0) View.GONE else View.VISIBLE
@@ -349,7 +349,7 @@ class DayActivity : Activity() {
                 contentDescription = "ตั้งเวลาให้ " + t.title
                 setOnClickListener { Haptics.tap(it); timeFor(t) }
                 pressable()
-            }, LinearLayout.LayoutParams(WRAP, dp(36)).apply { marginEnd = dp(8) })
+            }, LinearLayout.LayoutParams(WRAP, dp(36)).apply { marginEnd = dp(8); bottomMargin = dp(6) })
         }
         looseRow.visibility = if (loose.isEmpty()) View.GONE else View.VISIBLE
         allDayBox.removeAllViews()
@@ -367,7 +367,7 @@ class DayActivity : Activity() {
                 contentDescription = "นัดทั้งวัน " + t.title
                 setOnClickListener { Haptics.tap(it); openSheet(t, t.parent, true) }
                 pressable()
-            }, LinearLayout.LayoutParams(WRAP, dp(36)).apply { marginEnd = dp(8) })
+            }, LinearLayout.LayoutParams(WRAP, dp(36)).apply { marginEnd = dp(8); bottomMargin = dp(6) })
         }
         wholeDl.forEach { t ->
             val late = Deadline.overdue(t, System.currentTimeMillis())
@@ -386,7 +386,7 @@ class DayActivity : Activity() {
                 contentDescription = "เดตไลน์ทั้งวัน " + t.title + if (t.done) " เสร็จแล้ว" else ""
                 setOnClickListener { Haptics.tap(it); openSheet(t, t.parent, true) }
                 pressable()
-            }, LinearLayout.LayoutParams(WRAP, dp(36)).apply { marginEnd = dp(8) })
+            }, LinearLayout.LayoutParams(WRAP, dp(36)).apply { marginEnd = dp(8); bottomMargin = dp(6) })
         }
         allDayRow.visibility = if (whole.isEmpty() && wholeDl.isEmpty()) View.GONE else View.VISIBLE
         val rems = all.filter { !it.isDeadline && !it.hasRange() && it.reminder > 0 && Clock.dayOf(it.reminder) == day }
@@ -465,6 +465,7 @@ class DayActivity : Activity() {
 
 /** The hour axis and its blocks, drawn on one canvas. */
 class DayTimeline(c: Context) : View(c) {
+    private companion object { const val MAX_COLS = 6; const val PILL_GAP = 30f }
     private val hour = c.pxf(72)
     private val topPad = c.pxf(12)
     private val axisX = c.pxf(60)
@@ -492,6 +493,8 @@ class DayTimeline(c: Context) : View(c) {
     private var rems: List<Task> = emptyList()
     private var blocked: Set<Long> = emptySet()
     private var selected = 0L
+    /** Vertical centre of each reminder and deadline pill. Close times are spread apart so no pill covers another. */
+    private var pillY: Map<Long, Float> = emptyMap()
 
     private val ink = c.getColor(R.color.ink)
     private val muted = c.getColor(R.color.muted)
@@ -515,6 +518,9 @@ class DayTimeline(c: Context) : View(c) {
         blocked = blockedIds
         blocks = list.map { Block(it, Clock.minuteOf(it.start), Clock.endMinute(it.start, it.end)) }.sortedWith(compareBy<Block>({ it.s }, { -it.e }))
         rems = reminders.sortedBy { it.reminder }
+        val pills = (rems + deadlines).sortedBy { Clock.minuteOf(it.reminder) }
+        val placed = Spread.stack(pills.map { yOf(Clock.minuteOf(it.reminder)) }, context.pxf(PILL_GAP))
+        pillY = pills.indices.associate { pills[it].id to placed[it] }
         if (blocks.none { it.task.id == selected }) selected = 0L
         layoutBlocks()
         invalidate()
@@ -529,26 +535,11 @@ class DayTimeline(c: Context) : View(c) {
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { layoutBlocks() }
 
-    /** Overlapping blocks sit side by side, at most three columns. */
+    /** Overlapping blocks sit side by side, up to six columns, so none is hidden behind another. */
     private fun layoutBlocks() {
-        var i = 0
-        val list = blocks
-        while (i < list.size) {
-            var j = i
-            var groupEnd = list[i].e
-            while (j + 1 < list.size && list[j + 1].s < groupEnd) { j++; groupEnd = maxOf(groupEnd, list[j].e) }
-            val colEnds = ArrayList<Int>()
-            for (k in i..j) {
-                val b = list[k]
-                var col = colEnds.indexOfFirst { it <= b.s }
-                if (col < 0) { if (colEnds.size < 3) { colEnds.add(b.e); col = colEnds.size - 1 } else { col = colEnds.indices.minByOrNull { colEnds[it] }!!; colEnds[col] = maxOf(colEnds[col], b.e) } }
-                else colEnds[col] = b.e
-                b.col = col
-            }
-            for (k in i..j) list[k].cols = colEnds.size
-            i = j + 1
-        }
-        list.forEach { place(it) }
+        val lanes = Spread.lanes(blocks.map { Spread.Span(it.s, it.e) }, MAX_COLS)
+        blocks.forEachIndexed { i, b -> b.col = lanes[i].first; b.cols = lanes[i].second }
+        blocks.forEach { place(it) }
     }
 
     private fun place(b: Block) {
@@ -669,7 +660,7 @@ class DayTimeline(c: Context) : View(c) {
 
     private fun drawRem(canvas: Canvas, t: Task) {
         val m = Clock.minuteOf(t.reminder)
-        val cy = yOf(m)
+        val cy = pillY[t.id] ?: yOf(m)
         val txt = Clock.hhmm(m)
         smallP.typeface = MEDIUM
         val tw = smallP.measureText(txt)
@@ -708,7 +699,7 @@ class DayTimeline(c: Context) : View(c) {
 
     private fun drawDeadlinePill(canvas: Canvas, t: Task) {
         val m = Clock.minuteOf(t.reminder)
-        val cy = yOf(m)
+        val cy = pillY[t.id] ?: yOf(m)
         val col = dlColor(t)
         val a = if (t.done) 140 else 255
         val txt = Clock.hhmm(m)
@@ -977,8 +968,8 @@ class DayTimeline(c: Context) : View(c) {
             return
         }
         // Deadline pills, then reminder pills, on the right.
-        deadlines.firstOrNull { t -> abs(y - yOf(Clock.minuteOf(t.reminder))) < context.pxf(16) && x > width - rightPad - context.pxf(190) }?.let { Haptics.tap(this); onTap(it); return }
-        rems.firstOrNull { t -> val cy = yOf(Clock.minuteOf(t.reminder)); abs(y - cy) < context.pxf(16) && x > width - rightPad - context.pxf(150) }?.let { Haptics.tap(this); onTap(it); return }
+        deadlines.firstOrNull { t -> abs(y - (pillY[t.id] ?: yOf(Clock.minuteOf(t.reminder)))) < context.pxf(PILL_GAP / 2) && x > width - rightPad - context.pxf(190) }?.let { Haptics.tap(this); onTap(it); return }
+        rems.firstOrNull { t -> val cy = pillY[t.id] ?: yOf(Clock.minuteOf(t.reminder)); abs(y - cy) < context.pxf(PILL_GAP / 2) && x > width - rightPad - context.pxf(150) }?.let { Haptics.tap(this); onTap(it); return }
         if (selected != 0L) { Haptics.tap(this); select(0L); return }
         if (x < x0) return
         Haptics.tap(this)

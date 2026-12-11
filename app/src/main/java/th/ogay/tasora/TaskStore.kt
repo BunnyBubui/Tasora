@@ -122,6 +122,11 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
         return n
     }
     /** "ล้างข้อมูลโหลเหรียญ": every piece, reward and ticket goes. Tasks are untouched. */
+    /** Sets the coins back to zero. Rewards the person defined stay; the redemption history goes, or it would still be subtracted from new coins. */
+    fun clearCoins(){
+        val db=writableDatabase;db.beginTransaction()
+        try{db.delete("coins",null,null);db.delete("redemptions",null,null);db.setTransactionSuccessful()}finally{db.endTransaction()}
+    }
     fun clearCoinData(){
         val db=writableDatabase;db.beginTransaction()
         try{db.delete("coins",null,null);db.delete("rewards",null,null);db.delete("redemptions",null,null);db.setTransactionSuccessful()}finally{db.endTransaction()}

@@ -164,6 +164,14 @@ class CoinHub(
         panel.body.addView(a.text("โหลแสดงยอดที่ได้มาทั้งหมด จึงไม่ลดลงเมื่อแลกรางวัล ยอดที่ลดคือยอดใช้ได้", 12f, a.getColor(R.color.muted)).apply {
             setLineSpacing(0f, 1.2f)
         }, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(a.px(4), a.px(12), a.px(4), 0) })
+        if (state.earned > 0) {
+            panel.body.addView(a.text("ล้างเหรียญสะสม", 14f, a.getColor(R.color.urgent), true).apply {
+                gravity = Gravity.CENTER
+                isClickable = true; isFocusable = true
+                setOnClickListener { Haptics.tap(it); panel.close(); confirmClearCoins { } }
+                pressable(0.98f)
+            }, LinearLayout.LayoutParams(MATCH, a.px(44)).apply { topMargin = a.px(8) })
+        }
         panel.open()
     }
 
@@ -633,6 +641,16 @@ class CoinHub(
                     LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.px(8) })
             }
 
+            body.addView(LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(a.getColor(R.color.card), a.pxf(24))
+                setPadding(a.px(14), a.px(12), a.px(14), a.px(12))
+                isClickable = true; isFocusable = true
+                addView(a.text("ล้างเหรียญสะสม", 15f, a.getColor(R.color.urgent), true))
+                addView(a.text("ตั้งเหรียญกลับเป็น 0 เก็บรางวัลที่ตั้งไว้ ย้อนกลับไม่ได้", 12f, a.getColor(R.color.muted)))
+                setOnClickListener { confirmClearCoins { onChanged(); fill() } }
+                pressable(0.99f)
+            }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.px(8) })
             // Clearing is always available, and says what the gentler option is first.
             body.addView(LinearLayout(a).apply {
                 orientation = LinearLayout.VERTICAL
@@ -670,8 +688,22 @@ class CoinHub(
                 "ถ้าแค่ไม่อยากเห็น ให้ปิดระบบแทน ข้อมูลจะไม่หาย", "ลบทั้งหมด", danger = true) {
             worker.execute {
                 try { store.clearCoinData() } catch (_: Exception) {}
-                CoinSettings.clearPoured(a)
+                CoinSettings.markPoured(a)
                 a.runOnUiThread { if (!a.isDestroyed) { panel.close(); refresh { onChanged() }; Toaster.show(a, "ล้างข้อมูลโหลเหรียญแล้ว") } }
+            }
+            true
+        }
+    }
+
+    /** Sets the coins to zero after a confirmation. Rewards stay. Tasks that were already done do not pour back in. */
+    fun confirmClearCoins(onDone: () -> Unit) {
+        GlassDialog.ask(a, "ล้างเหรียญสะสม", R.drawable.ic_s_trash,
+            "เหรียญที่ได้มา " + state.earned + " ดวง และยอดใช้ได้ " + state.balance + " ดวง จะกลับเป็น 0 โหลจะว่าง และประวัติการแลกจะถูกลบ " +
+                "รางวัลที่ตั้งไว้ " + state.rewards.size + " รายการยังอยู่ งานที่เสร็จไปแล้วจะไม่ถูกนับเป็นเหรียญอีก ย้อนกลับไม่ได้", "ล้างเหรียญ", danger = true) {
+            worker.execute {
+                try { store.clearCoins() } catch (_: Exception) {}
+                CoinSettings.markPoured(a)
+                a.runOnUiThread { if (!a.isDestroyed) { refresh { onDone() }; Toaster.show(a, "ล้างเหรียญสะสมแล้ว") } }
             }
             true
         }

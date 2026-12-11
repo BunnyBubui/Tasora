@@ -89,4 +89,48 @@ class AheadTest {
         val ok = TaskSheet.Values("ส่งรายงาน", "", Clock.at(today, 17 * 60), 2, "เรียน", false, 0, Deadline.DEFAULT, 0L, 0L, "", "", Task.DEADLINE, false)
         assertNull(TaskSaving.problem(emptyList(), null, ok))
     }
+
+    private val noon = Clock.at(today, 12 * 60)
+
+    @Test fun everyUpcomingAppointmentIsListedSoonestFirst() {
+        val list = listOf(
+            appt(1, Clock.at(today.plusDays(9), 600), Clock.at(today.plusDays(9), 660)),
+            appt(2, Clock.at(today.plusDays(1), 600), Clock.at(today.plusDays(1), 660)),
+            appt(3, Clock.at(today.plusDays(40), 600), Clock.at(today.plusDays(40), 660)),
+            appt(4, Clock.at(today.plusDays(3), 600), Clock.at(today.plusDays(3), 660)),
+            appt(5, Clock.at(today.plusDays(5), 600), Clock.at(today.plusDays(5), 660)),
+            appt(6, Clock.at(today.plusDays(7), 600), Clock.at(today.plusDays(7), 660)),
+            appt(7, Clock.at(today.plusDays(2), 600), Clock.at(today.plusDays(2), 660))
+        )
+        assertEquals(listOf(2L, 7L, 4L, 5L, 6L, 1L, 3L), Ahead.appointments(list, noon).map { it.id })
+        assertTrue(list.size > Ahead.HOME_CAP)
+    }
+
+    @Test fun anAppointmentThatAlreadyEndedIsNotListed() {
+        val past = appt(1, Clock.at(today, 8 * 60), Clock.at(today, 9 * 60))
+        val going = appt(2, Clock.at(today, 11 * 60), Clock.at(today, 13 * 60))
+        assertEquals(listOf(2L), Ahead.appointments(listOf(past, going), noon).map { it.id })
+    }
+
+    @Test fun everyUnfinishedDeadlineIsListedAndOverdueOnesComeFirst() {
+        val list = listOf(
+            deadline(1, Clock.at(today.plusDays(4), 600)),
+            deadline(2, Clock.at(today.minusDays(2), 600)),
+            deadline(3, Clock.at(today.plusDays(1), 600)),
+            deadline(4, Clock.at(today.plusDays(1), 600), done = true),
+            deadline(5, 0L),
+            deadline(6, Clock.at(today.plusDays(30), 600)),
+            deadline(7, Clock.at(today, 15 * 60))
+        )
+        assertEquals(listOf(2L, 7L, 3L, 1L, 6L), Ahead.deadlines(list).map { it.id })
+    }
+
+    @Test fun deadlinesAndAppointmentsDoNotHideEachOther() {
+        val list = listOf(
+            appt(1, Clock.at(today.plusDays(2), 600), Clock.at(today.plusDays(2), 660)),
+            deadline(2, Clock.at(today.plusDays(2), 600))
+        )
+        assertEquals(1, Ahead.appointments(list, noon).size)
+        assertEquals(1, Ahead.deadlines(list).size)
+    }
 }

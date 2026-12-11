@@ -236,12 +236,14 @@ class MainActivity:Activity(){
         if(appts.isEmpty()&&dls.isEmpty()){slot.visibility=View.GONE;return}
         slot.visibility=View.VISIBLE
         val strips=ArrayList<Pair<Long,View>>()
-        appts.firstOrNull()?.let{a->strips.add(a.start to AheadUi.appointmentStrip(this,a,appts.size-1,now){
-            if(appts.size==1)openDay(Clock.dayOf(a.start)) else AheadSheet(this,false,appts){t->openDay(Clock.dayOf(t.start))}.open()})}
-        dls.firstOrNull()?.let{d->strips.add((if(Deadline.overdue(d,now))Long.MIN_VALUE else d.dueAt()) to AheadUi.deadlineStrip(this,d,dls.size-1,now){
-            if(dls.size==1)openDay(Clock.dayOf(d.reminder)) else AheadSheet(this,true,dls){t->openDay(Clock.dayOf(t.reminder))}.open()})}
+        val cap=Ahead.HOME_CAP
+        appts.take(cap).forEachIndexed{i,a->strips.add(a.start to AheadUi.appointmentStrip(this,a,0,now,i==0){openDay(Clock.dayOf(a.start))})}
+        dls.take(cap).forEachIndexed{i,d->strips.add((if(Deadline.overdue(d,now))Long.MIN_VALUE else d.dueAt()) to AheadUi.deadlineStrip(this,d,0,now,i==0){openDay(Clock.dayOf(d.reminder))})}
         val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-        strips.sortedBy{it.first}.forEachIndexed{i,(_,v)->box.addView(v,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT).apply{if(i>0)topMargin=px(8)})}
+        fun add(v:View){box.addView(v,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,if(v is TextView)px(40) else LinearLayout.LayoutParams.WRAP_CONTENT).apply{if(box.childCount>0)topMargin=px(8)})}
+        strips.sortedBy{it.first}.forEach{add(it.second)}
+        if(appts.size>cap)add(AheadUi.moreRow(this,AheadTheme.appt(this),"ดูนัดทั้งหมด "+appts.size+" รายการ"){AheadSheet(this,false,appts){t->openDay(Clock.dayOf(t.start))}.open()})
+        if(dls.size>cap)add(AheadUi.moreRow(this,AheadTheme.deadline(this),"ดูเดตไลน์ทั้งหมด "+dls.size+" รายการ"){AheadSheet(this,true,dls){t->openDay(Clock.dayOf(t.reminder))}.open()})
         slot.addView(box,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
     }
     private fun openDay(d:java.time.LocalDate){startActivity(Intent(this,DayActivity::class.java).putExtra("day",d.toEpochDay()))}

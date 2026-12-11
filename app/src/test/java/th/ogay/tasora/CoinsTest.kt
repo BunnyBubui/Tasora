@@ -103,4 +103,19 @@ class CoinsTest {
         // A ticket that has not been started yet has no clock running.
         assertEquals(0L, t.copy(startedAt = 0L).endsAt())
     }
+
+    @Test fun clearingCoinsAlsoClearsWhatWasSpent() {
+        val rows = listOf(CoinRow(1, 1, 0, 5, CoinRow.TICK), CoinRow(2, 2, 0, 3, CoinRow.TICK))
+        assertEquals(8, Coins.earned(rows))
+        assertEquals(5, Coins.balance(rows, 3))
+        // After the clear both lists are empty, so nothing old is subtracted from what comes next.
+        val after = listOf(CoinRow(9, 9, 0, 2, CoinRow.TICK))
+        assertEquals(0, Coins.balance(emptyList(), 0))
+        assertEquals(2, Coins.balance(after, 0))
+    }
+
+    @Test fun anEmptyJarHasNoFullJarsAndNothingToSpend() {
+        assertEquals(0, Coins.earned(emptyList()))
+        assertEquals(0, Coins.balance(emptyList(), 0))
+    }
 }

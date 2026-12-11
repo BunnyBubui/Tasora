@@ -74,6 +74,16 @@ object AheadUi {
         marks = Ahead.ticks(today, s).map { it.toFloat() / s }
     }
 
+    /** A quiet row under the strips: "ดูนัดทั้งหมด 9 รายการ". */
+    fun moreRow(c: Context, th: AheadTheme, text: String, onClick: () -> Unit): View = c.text(text, 13f, th.txt, true).apply {
+        gravity = Gravity.CENTER
+        background = rounded(th.soft, c.pxf(16))
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { Haptics.tap(it); onClick() }
+        pressable(0.985f)
+    }
+
     private fun tile(c: Context, th: AheadTheme): View = FrameLayout(c).apply {
         background = rounded(th.soft, c.pxf(14))
         addView(c.icon(th.icon, th.solid, 22), FrameLayout.LayoutParams(c.px(22), c.px(22), Gravity.CENTER))
@@ -120,21 +130,21 @@ object AheadUi {
     private fun timeOf(allDay: Boolean, at: Long) = if (allDay) "ทั้งวัน" else Clock.hhmm(Clock.minuteOf(at))
 
     /** "นัดถัดไป": the next appointment that has not ended. Today and tomorrow put the time in the label. */
-    fun appointmentStrip(a: Activity, next: Task, others: Int, now: Long, onClick: () -> Unit): View {
+    fun appointmentStrip(a: Activity, next: Task, others: Int, now: Long, first: Boolean = true, onClick: () -> Unit): View {
         val today = Clock.dayOf(now)
         val day = Clock.dayOf(next.start)
         val d = Ahead.days(today, day)
         val label = when (d) {
             0 -> "วันนี้ " + timeOf(next.allDay, next.start)
             1 -> "พรุ่งนี้ " + timeOf(next.allDay, next.start)
-            else -> "นัดถัดไป"
+            else -> if (first) "นัดถัดไป" else "นัด"
         }
         return strip(a, AheadTheme.appt(a), label, if (others > 0) "และอีก $others นัด" else null, next.title,
             Ahead.until(now, next.start, next.allDay), Ahead.strong(d), d, Clock.dayLabel(day) + " " + timeOf(next.allDay, next.start), onClick)
     }
 
     /** "เดตไลน์ถัดไป": the soonest unticked deadline. Overdue is red and stays here until it is ticked. */
-    fun deadlineStrip(a: Activity, next: Task, others: Int, now: Long, onClick: () -> Unit): View {
+    fun deadlineStrip(a: Activity, next: Task, others: Int, now: Long, first: Boolean = true, onClick: () -> Unit): View {
         val today = Clock.dayOf(now)
         val day = Clock.dayOf(next.reminder)
         val d = Ahead.days(today, day)
@@ -143,7 +153,7 @@ object AheadUi {
             late -> "เลยกำหนด " + Deadline.dueLabel(next)
             d == 0 -> "วันนี้ " + timeOf(next.allDay, next.reminder)
             d == 1 -> "พรุ่งนี้ " + timeOf(next.allDay, next.reminder)
-            else -> "เดตไลน์ถัดไป"
+            else -> if (first) "เดตไลน์ถัดไป" else "เดตไลน์"
         }
         return strip(a, if (late) AheadTheme.late(a) else AheadTheme.deadline(a), label, if (others > 0) "และอีก $others เดตไลน์" else null,
             next.title, Ahead.dueIn(now, next), late || Ahead.strong(d), if (late) 0 else d, Deadline.dueLabel(next), onClick)

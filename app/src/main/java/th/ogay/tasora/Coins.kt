@@ -82,8 +82,6 @@ data class CoinSettings(
         /** True once the pour for already-finished tasks has run, so it never runs twice. */
         fun poured(c: Context): Boolean = prefs(c).getBoolean("coinPoured", false)
         fun markPoured(c: Context) { prefs(c).edit().putBoolean("coinPoured", true).apply() }
-        /** Set back to false by "ล้างข้อมูลโหลเหรียญ", so a cleared jar can fill again from scratch. */
-        fun clearPoured(c: Context) { prefs(c).edit().putBoolean("coinPoured", false).apply() }
     }
 }
 
