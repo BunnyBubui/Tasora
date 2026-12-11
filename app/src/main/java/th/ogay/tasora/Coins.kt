@@ -11,7 +11,7 @@ import java.time.LocalDate
  * jar itself never empties when a reward is paid for. "ใช้ได้" ([balance]) is what is left to spend.
  *
  * Everything here is plain data and arithmetic so it can be tested without a device. The rows live in the
- * `coins`, `rewards` and `redemptions` tables of [TaskStore]; the settings live in SharedPreferences.
+ * the coins, rewards and redemptions tables of [TaskStore]; the settings live in SharedPreferences.
  */
 
 /** One line of the ledger: the task that gave the pieces, when, how many, and where they came from. */

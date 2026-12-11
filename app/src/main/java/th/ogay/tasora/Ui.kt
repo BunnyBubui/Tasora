@@ -221,7 +221,7 @@ class WrapLayout(c: Context, private val gap: Int) : ViewGroup(c) {
 }
 
 /**
- * Segmented control with a pill that slides to the chosen option (P0–P4, subtask levels).
+ * Segmented control with a pill that slides to the chosen option (P0 to P4, subtask levels).
  * [pillColor] lets P0 use the urgent colour.
  */
 class Segmented(

@@ -40,6 +40,7 @@ class MainActivity:Activity(){
     private var goal:Goal?=null
     private lateinit var resultBar:ResultBar
     private lateinit var coins:CoinHub
+    private lateinit var updates:UpdateHub
     private var jarCard:JarCard?=null
     override fun onCreate(state:Bundle?){
         super.onCreate(state);setContentView(R.layout.activity_main)
@@ -136,11 +137,12 @@ class MainActivity:Activity(){
             else->swiped
         }}
         add.setOnClickListener{openSheet(null,0,false)}
-        val filterIcons=listOf(R.drawable.ic_s_sort,R.drawable.ic_s_clock,R.drawable.ic_check_bold,R.drawable.ic_s_alert)
+        val filterIcons=listOf(R.drawable.ic_s_list,R.drawable.ic_s_hourglass,R.drawable.ic_check_bold,R.drawable.ic_s_alert)
         header.findViewById<View>(R.id.filter).menuPress(drop){v,_->drop.show(v,"แสดงงาน",filters.mapIndexed{i,f->DropMenu.Item(f,filterIcons[i])},filter){i->filter=i;prefs.edit().putInt("filter",i).apply();renderAnimated()}}
         adapter.animateNext=true;list.postDelayed({adapter.animateNext=false},900)
         // v0.16: the coin jar. The card sits under the appointment strips and is left out while the jar is switched off.
         coins=CoinHub(this,store,worker){s->jarCard?.set(s,coins.settings.coinForm);paintCoins()}
+        updates=UpdateHub(this);updates.autoCheck()
         val card=JarCard(this,{coins.openJar(tasks)},{form->coins.setSettings(coins.settings.copy(coinForm=form));jarCard?.set(coins.state,form)})
         jarCard=card
         header.findViewById<FrameLayout>(R.id.coin_slot).addView(card,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
@@ -412,18 +414,19 @@ class MainActivity:Activity(){
         if(focus.isLocked){focus.controls();return}
         val keys=ArrayList<Int>();val items=ArrayList<DropMenu.Item>()
         fun add(k:Int,label:String,icon:Int){keys.add(k);items.add(DropMenu.Item(label,icon))}
+        add(7,"ภาพรวมวันนี้",R.drawable.ic_s_sun)
         add(0,"หมวดหมู่",R.drawable.ic_s_tag)
         add(1,if(prioritySort)"เลิกเรียงตามความสำคัญ" else "เรียงตามความสำคัญ",R.drawable.ic_s_sort)
         add(2,"ย้อนกลับล่าสุด",R.drawable.ic_s_undo)
+        add(6,"เริ่ม Focus",R.drawable.ic_s_focus)
+        add(5,"ประวัติ Focus",R.drawable.ic_s_hourglass)
+        add(10,"ช่วงที่กันไว้",R.drawable.ic_s_moon)
+        add(9,"ย้อนดู",R.drawable.ic_s_history)
+        add(11,"โหลเหรียญ",R.drawable.ic_s_star)
         add(3,"ส่งออก JSON",R.drawable.ic_s_upload)
         add(4,"นำเข้า JSON",R.drawable.ic_s_download)
-        add(9,"ย้อนดู",R.drawable.ic_s_history)
-        add(10,"ช่วงที่กันไว้",R.drawable.ic_s_moon)
-        add(5,"ประวัติ Focus",R.drawable.ic_s_clock)
-        add(6,"เริ่ม Focus",R.drawable.ic_s_focus)
-        add(7,"ภาพรวมวันนี้",R.drawable.ic_s_sun)
-        add(11,"โหลเหรียญ",R.drawable.ic_s_star)
         add(8,"วิธีล็อกแอป",R.drawable.ic_lock)
+        add(12,updates.waiting?.let{"อัปเดตเป็น $it"}?:"อัปเดตแอป",R.drawable.ic_s_update)
         drop.show(anchor,"เครื่องมือ",items,-1){i->when(keys[i]){
             0->{val cats=listOf("ทุกหมวด")+TaskSaving.categories(tasks)
                 anchor.postDelayed({if(anchor.isAttachedToWindow)drop.show(anchor,"หมวดหมู่",cats.map{DropMenu.Item(it,R.drawable.ic_s_tag)},if(category.isBlank())0 else cats.indexOf(category).coerceAtLeast(0)){j->category=if(j==0)"" else cats[j];renderAnimated()}},200)}
@@ -436,6 +439,7 @@ class MainActivity:Activity(){
             10->ProtectSheet(this){render()}.open()
             6->chooseFocus()
             7->dailyOverview()
+            12->updates.open()
             11->coins.openSettings{paintCoins();jarCard?.set(coins.state,coins.settings.coinForm)}
             8->GlassDialog.ask(this,"การล็อกแอป",R.drawable.ic_lock,"เปิดการปักหมุดหน้าจอ (Screen Pinning) ในการตั้งค่าความปลอดภัยของ OPPO แล้วเลือกปักหมุดหน้าจอตอนเริ่ม Focus ถ้ายังไม่ได้ล็อก แอปจะบอกตามจริง\n\nStrict Lock ใช้ได้เฉพาะเมื่อผู้ดูแลอุปกรณ์อนุญาต Tasora ผ่าน Android DPC","เปิดการตั้งค่า",cancel="ปิด"){
                 try{startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))}catch(_:Exception){startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))};true}

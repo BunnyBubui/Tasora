@@ -100,8 +100,10 @@ class TaskSheet(
 
     private val names = listOf("P0 ด่วนที่สุด", "P1 สูง", "P2 ปกติ", "P3 ต่ำ", "P4 ภายหลัง")
     private val repeats = listOf("ไม่ทำซ้ำ", "ทุกวัน", "ทุกสัปดาห์", "ทุกปี")
+    private val repeatIcons = listOf(R.drawable.ic_s_once, R.drawable.ic_s_sun, R.drawable.ic_s_cal, R.drawable.ic_s_repeat)
     private val repeatDays = listOf(0, 1, 7, 365)
     private val advances = listOf("เมื่อถึงเวลา", "ก่อน 15 นาที", "ก่อน 1 ชั่วโมง", "ก่อน 1 วัน")
+    private val advanceIcons = listOf(R.drawable.ic_s_bell, R.drawable.ic_s_clock, R.drawable.ic_s_hourglass, R.drawable.ic_s_cal)
     private val parentId = parent
 
     // v0.11: a top-level item can be a task or an appointment. Parts that only a task has fold away.
@@ -654,13 +656,13 @@ class TaskSheet(
         group.addView(repRule, LinearLayout.LayoutParams(MATCH, dp(1)))
         val repRow = option("ทำซ้ำ", repValue) { row ->
             val list = if (appt) repeats else repeats.take(3)
-            menuFrom(row, "การทำซ้ำ", list.map { DropMenu.Item(it, R.drawable.ic_s_repeat) }, repeatIndex) { i -> repeatIndex = i; repValue.text = repeats[i]; paintApptWhen() }
+            menuFrom(row, "การทำซ้ำ", list.mapIndexed { i, name -> DropMenu.Item(name, repeatIcons[i]) }, repeatIndex) { i -> repeatIndex = i; repValue.text = repeats[i]; paintApptWhen() }
         }
         group.addView(repRow, LinearLayout.LayoutParams(MATCH, dp(56)))
         val advRule = rule()
         group.addView(advRule, LinearLayout.LayoutParams(MATCH, dp(1)))
         val advRow = option("เตือนล่วงหน้า", advValue) { row ->
-            menuFrom(row, "การเตือนล่วงหน้า", advances.map { DropMenu.Item(it, R.drawable.ic_s_clock) }, advanceIndex) { i -> advanceIndex = i; advValue.text = advances[i]; paintApptWhen() }
+            menuFrom(row, "การเตือนล่วงหน้า", advances.mapIndexed { i, name -> DropMenu.Item(name, advanceIcons[i]) }, advanceIndex) { i -> advanceIndex = i; advValue.text = advances[i]; paintApptWhen() }
         }
         group.addView(advRow, LinearLayout.LayoutParams(MATCH, dp(56)))
         notDeadline.add(repRule); notDeadline.add(repRow); notDeadline.add(advRule); notDeadline.add(advRow)
