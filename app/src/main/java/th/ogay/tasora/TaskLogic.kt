@@ -127,3 +127,8 @@ object TaskSaving {
 
     fun categories(tasks: List<Task>): List<String> = (TaskExtras.categories.toList() + tasks.map { it.category }).filter { it.isNotBlank() }.distinct()
 }
+
+/** The numbers, the bar and the sentence on the "ภาพรวมงาน" card. Only plain tasks count: deadlines and appointments have their own strips above it. */
+object Overview {
+    fun work(tasks: List<Task>): List<Task> = tasks.filter { it.kind == Task.TASK }
+}

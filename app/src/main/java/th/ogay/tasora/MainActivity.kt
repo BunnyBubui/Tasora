@@ -196,8 +196,8 @@ class MainActivity:Activity(){
         adapter.submit(cards,tasks)
         val rows=cards
         header.findViewById<View>(R.id.empty).visibility=if(rows.isEmpty())View.VISIBLE else View.GONE
-        // Appointments are not counted: there is nothing to finish.
-        val work=tasks.filter{!it.isAppointment}
+        // The card counts plain tasks only. Deadlines and appointments have their own strips above it.
+        val work=Overview.work(tasks)
         val done=work.count{it.done};header.findViewById<TextView>(R.id.summary).text="เสร็จแล้ว "+done+" จาก "+work.size+" งาน"
         header.findViewById<ProgressBar>(R.id.progress).setProgress(if(work.isEmpty())0 else done*100/work.size,!Motion.reduced(this))
         header.findViewById<TextView>(R.id.filter).text=filters[filter]
