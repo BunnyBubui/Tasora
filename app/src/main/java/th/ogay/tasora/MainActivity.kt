@@ -39,6 +39,8 @@ class MainActivity:Activity(){
     private var pinShown=false
     private var goal:Goal?=null
     private lateinit var resultBar:ResultBar
+    private lateinit var coins:CoinHub
+    private var jarCard:JarCard?=null
     override fun onCreate(state:Bundle?){
         super.onCreate(state);setContentView(R.layout.activity_main)
         store=TaskStore(this);Reminder.channel(this)
@@ -137,7 +139,18 @@ class MainActivity:Activity(){
         val filterIcons=listOf(R.drawable.ic_s_sort,R.drawable.ic_s_clock,R.drawable.ic_check_bold,R.drawable.ic_s_alert)
         header.findViewById<View>(R.id.filter).menuPress(drop){v,_->drop.show(v,"แสดงงาน",filters.mapIndexed{i,f->DropMenu.Item(f,filterIcons[i])},filter){i->filter=i;prefs.edit().putInt("filter",i).apply();renderAnimated()}}
         adapter.animateNext=true;list.postDelayed({adapter.animateNext=false},900)
+        // v0.16: the coin jar. The card sits under the appointment strips and is left out while the jar is switched off.
+        coins=CoinHub(this,store,worker){s->jarCard?.set(s,coins.settings.coinForm);paintCoins()}
+        val card=JarCard(this,{coins.openJar(tasks)},{form->coins.setSettings(coins.settings.copy(coinForm=form));jarCard?.set(coins.state,form)})
+        jarCard=card
+        header.findViewById<FrameLayout>(R.id.coin_slot).addView(card,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
+        coins.refresh()
         change{}
+    }
+    /** The jar card only appears when the jar is switched on. Switching it off hides the card and changes nothing else. */
+    private fun paintCoins(){
+        val slot=header.findViewById<View>(R.id.coin_slot)?:return
+        slot.visibility=if(coins.settings.on)View.VISIBLE else View.GONE
     }
     /** Shows the pinned goal strip while the goal card is scrolled out of sight. */
     private fun syncPin(){
@@ -205,6 +218,7 @@ class MainActivity:Activity(){
         paintAppointments()
         header.findViewById<TextView>(R.id.done_count).text=done.toString()
         findViewById<RecyclerView>(R.id.tasks).post{syncPin()}
+        if(::coins.isInitialized){paintCoins();coins.pourIfNeeded(tasks){n->if(n>0)Toaster.show(this,"เทเหรียญจากงานที่เสร็จไปแล้ว "+n+" เหรียญ")}}
         if(focus.taskId>0 && (tasks.none{it.id==focus.taskId&&!it.done} || focus.taskId in adapter.blockedIds))focus.stop("งานเสร็จ ถูกลบ หรือรองานก่อนหน้า")
     }
     /**
@@ -377,6 +391,7 @@ class MainActivity:Activity(){
             Toaster.show(this,FlowPlan.blockedMessage(tasks,t));render();return
         }
         if(v)Haptics.confirm(anchor) else Haptics.tick(anchor)
+        if(::coins.isInitialized)coins.tick(t,v,jarCard)
         if(v&&t.parent==0L)resultBar.show(t){task,at->writeNote(task,at)} else if(!v)resultBar.dismiss(true)
         undo={change{store.restoreCompletion(t);store.all().firstOrNull{it.id==t.id}?.let{Reminder.schedule(this,it)}}}
         change{store.complete(t.id,v);store.all().firstOrNull{it.id==t.id}?.let{Reminder.schedule(this,it)};if(v)runOnUiThread{if(!isDestroyed&&focus.taskId==t.id)focus.stop("เสร็จสิ้น")}}
@@ -407,6 +422,7 @@ class MainActivity:Activity(){
         add(5,"ประวัติ Focus",R.drawable.ic_s_clock)
         add(6,"เริ่ม Focus",R.drawable.ic_s_focus)
         add(7,"ภาพรวมวันนี้",R.drawable.ic_s_sun)
+        add(11,"โหลเหรียญ",R.drawable.ic_s_star)
         add(8,"วิธีล็อกแอป",R.drawable.ic_lock)
         drop.show(anchor,"เครื่องมือ",items,-1){i->when(keys[i]){
             0->{val cats=listOf("ทุกหมวด")+TaskSaving.categories(tasks)
@@ -420,6 +436,7 @@ class MainActivity:Activity(){
             10->ProtectSheet(this){render()}.open()
             6->chooseFocus()
             7->dailyOverview()
+            11->coins.openSettings{paintCoins();jarCard?.set(coins.state,coins.settings.coinForm)}
             8->GlassDialog.ask(this,"การล็อกแอป",R.drawable.ic_lock,"เปิดการปักหมุดหน้าจอ (Screen Pinning) ในการตั้งค่าความปลอดภัยของ OPPO แล้วเลือกปักหมุดหน้าจอตอนเริ่ม Focus ถ้ายังไม่ได้ล็อก แอปจะบอกตามจริง\n\nStrict Lock ใช้ได้เฉพาะเมื่อผู้ดูแลอุปกรณ์อนุญาต Tasora ผ่าน Android DPC","เปิดการตั้งค่า",cancel="ปิด"){
                 try{startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))}catch(_:Exception){startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))};true}
         }}
@@ -475,16 +492,18 @@ class MainActivity:Activity(){
         super.onActivityResult(request,result,data)
         if(result!=RESULT_OK)return
         val uri=data?.data?:return
-        if(request==20){val list=tasks;val g=goal?.json();val guard=Protect.load(this).json();worker.execute{try{val snapshot=TaskExtras.export(list,g,store.notes(),guard);contentResolver.openOutputStream(uri,"wt")?.use{it.write(snapshot.toByteArray(Charsets.UTF_8))}?:error("No stream");runOnUiThread{Toaster.show(this,"ส่งออกแล้ว")}}catch(e:Exception){runOnUiThread{Toaster.show(this,"ส่งออกไม่สำเร็จ")}}}}
+        if(request==20){val list=tasks;val g=goal?.json();val guard=Protect.load(this).json();worker.execute{try{val snapshot=TaskExtras.export(list,g,store.notes(),guard,store.coins(),store.rewards());contentResolver.openOutputStream(uri,"wt")?.use{it.write(snapshot.toByteArray(Charsets.UTF_8))}?:error("No stream");runOnUiThread{Toaster.show(this,"ส่งออกแล้ว")}}catch(e:Exception){runOnUiThread{Toaster.show(this,"ส่งออกไม่สำเร็จ")}}}}
         if(request==21)change{val raw=contentResolver.openInputStream(uri)?.use{input->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=input.read(buf);if(n<0)break;out.write(buf,0,n);require(out.size()<=5*1024*1024)};out.toString("UTF-8")}?:error("No stream");val ids=store.importTasks(raw);store.all().filter{it.id in ids}.forEach{Reminder.schedule(this,it)}
             val doc=org.json.JSONObject(raw)
             try{store.importNotes(doc.optJSONArray("notes"))}catch(_:Exception){}
+            try{if(store.importCoins(doc.optJSONArray("coins"),doc.optJSONArray("rewards"))>0)CoinSettings.markPoured(this)}catch(_:Exception){}
+            runOnUiThread{if(!isDestroyed&&::coins.isInitialized)coins.refresh()}
             val p=Protect.fromJson(doc.optJSONObject("protect"));val here=Protect.load(this)
             if(p!=null&&!here.sleepOn&&!here.mealsOn)Protect.save(this,p)
             val g=try{Goal.fromJson(org.json.JSONObject(raw).optJSONObject("goal"))}catch(_:Exception){null}
             if(g!=null&&Goal.load(this)==null){Goal.save(this,g);runOnUiThread{if(!isDestroyed)loadGoal()}}}
     }
     override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus&&::focus.isInitialized)focus.refresh()}
-    override fun onResume(){super.onResume();if(::focus.isInitialized)focus.resume();if(::goalView.isInitialized)loadGoal();if(loaded)change{}}
-    override fun onPause(){drop.dismiss(false);if(::focus.isInitialized)focus.pause();super.onPause()}
+    override fun onResume(){super.onResume();if(::focus.isInitialized)focus.resume();if(::goalView.isInitialized)loadGoal();if(::coins.isInitialized){coins.onResume();coins.refresh()};if(loaded)change{}}
+    override fun onPause(){drop.dismiss(false);if(::focus.isInitialized)focus.pause();if(::coins.isInitialized)coins.onPause();super.onPause()}
 }

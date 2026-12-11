@@ -9,8 +9,8 @@ android {
         applicationId = "th.ogay.tasora"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.15.2"
+        versionCode = 18
+        versionName = "0.16.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

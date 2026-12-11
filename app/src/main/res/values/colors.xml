@@ -27,4 +27,12 @@
     <color name="dl_txt">#92400E</color>
     <color name="dl_soft">#FBEEDD</color>
     <color name="dl_line">#EDB57E</color>
+    <color name="jar_glass_top">#30C9D6EC</color>
+    <color name="jar_glass_bottom">#4D8FA6CC</color>
+    <color name="jar_line">#9FB0C9</color>
+    <color name="jar_lid">#5B6475</color>
+    <color name="gold">#E0A32A</color>
+    <color name="gold_dark">#B9770E</color>
+    <color name="gold_txt">#8A5A0A</color>
+    <color name="gold_soft">#FBF0DA</color>
 </resources>

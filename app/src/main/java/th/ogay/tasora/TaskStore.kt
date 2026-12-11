@@ -4,11 +4,19 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"tasora.db",null,5) {
+class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"tasora.db",null,6) {
     override fun onCreate(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER NOT NULL DEFAULT 0,title TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '',done INTEGER NOT NULL DEFAULT 0,collapsed INTEGER NOT NULL DEFAULT 0,reminder INTEGER NOT NULL DEFAULT 0,position INTEGER NOT NULL DEFAULT 0,priority INTEGER NOT NULL DEFAULT 2,category TEXT NOT NULL DEFAULT 'อื่นๆ',focus_lock INTEGER NOT NULL DEFAULT 0,repeat_days INTEGER NOT NULL DEFAULT 0,advance_minutes INTEGER NOT NULL DEFAULT 0,prerequisite INTEGER NOT NULL DEFAULT 0,start_at INTEGER NOT NULL DEFAULT 0,end_at INTEGER NOT NULL DEFAULT 0,why TEXT NOT NULL DEFAULT '',scene TEXT NOT NULL DEFAULT '',kind INTEGER NOT NULL DEFAULT 0,all_day INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE INDEX task_parent_position ON tasks(parent,position)")
         createNotes(db)
+        createCoins(db)
+    }
+    /** v0.16: the coin jar. Coins sit in their own table, so deleting a task or switching the jar off never loses them. */
+    private fun createCoins(db:SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS coins(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id INTEGER NOT NULL DEFAULT 0,at INTEGER NOT NULL,amount INTEGER NOT NULL,source INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS coin_at ON coins(at)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS rewards(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,icon TEXT NOT NULL DEFAULT 'gift',minutes INTEGER NOT NULL DEFAULT 0,price INTEGER NOT NULL,position INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS redemptions(id INTEGER PRIMARY KEY AUTOINCREMENT,reward_id INTEGER NOT NULL DEFAULT 0,name TEXT NOT NULL,icon TEXT NOT NULL DEFAULT 'gift',minutes INTEGER NOT NULL DEFAULT 0,price INTEGER NOT NULL,at INTEGER NOT NULL,started_at INTEGER NOT NULL DEFAULT 0,ended_at INTEGER NOT NULL DEFAULT 0)")
     }
     private fun createNotes(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id INTEGER NOT NULL DEFAULT 0,title TEXT NOT NULL,scene TEXT NOT NULL DEFAULT '',text TEXT NOT NULL,category TEXT NOT NULL DEFAULT '',repeat INTEGER NOT NULL DEFAULT 0,at INTEGER NOT NULL)")
@@ -34,6 +42,89 @@ class TaskStore(context: Context): SQLiteOpenHelper(context.applicationContext,"
             db.execSQL("ALTER TABLE tasks ADD COLUMN all_day INTEGER NOT NULL DEFAULT 0")
             createNotes(db)
         }
+        if(oldVersion<6) createCoins(db)
+    }
+
+    // ---------------------------------------------------------------- v0.16 the coin jar
+    /** Writes one line of the ledger and returns how many pieces it holds. */
+    fun addCoins(taskId:Long,amount:Int,at:Long,source:Int=CoinRow.TICK):Int {
+        if(amount<=0)return 0
+        writableDatabase.insertOrThrow("coins",null,ContentValues().apply{put("task_id",taskId);put("at",at);put("amount",amount);put("source",source)})
+        return amount
+    }
+    /** Takes back the newest line this task gave, for when a tick is undone. Returns the pieces removed. */
+    fun removeNewestCoins(taskId:Long):Int = readableDatabase.rawQuery("SELECT id,amount FROM coins WHERE task_id=? ORDER BY at DESC,id DESC LIMIT 1",arrayOf(taskId.toString())).use{c->
+        if(!c.moveToFirst())0 else {writableDatabase.delete("coins","id=?",arrayOf(c.getLong(0).toString()));c.getInt(1)}
+    }
+    fun coins():List<CoinRow> = readableDatabase.rawQuery("SELECT id,task_id,at,amount,source FROM coins ORDER BY at,id",null).use{c->
+        buildList{while(c.moveToNext())add(CoinRow(c.getLong(0),c.getLong(1),c.getLong(2),c.getInt(3),c.getInt(4)))}
+    }
+    /** One line per already-finished task, written once when the jar is first switched on. Returns the pieces poured. */
+    fun pourCoins(tasks:List<Task>,s:CoinSettings,at:Long):Int {
+        var total=0
+        val db=writableDatabase;db.beginTransaction()
+        try{
+            Coins.pourable(tasks,s).forEach{t->val v=s.value(t);if(v>0){db.insertOrThrow("coins",null,ContentValues().apply{put("task_id",t.id);put("at",at);put("amount",v);put("source",CoinRow.BACKFILL)});total+=v}}
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+        return total
+    }
+    fun rewards():List<Reward> = readableDatabase.rawQuery("SELECT id,name,icon,minutes,price FROM rewards ORDER BY position,id",null).use{c->
+        buildList{while(c.moveToNext())add(Reward(c.getLong(0),c.getString(1),c.getString(2),c.getInt(3),c.getInt(4)))}
+    }
+    fun saveReward(id:Long?,name:String,icon:String,minutes:Int,price:Int):Long {
+        val v=ContentValues().apply{put("name",name.take(80));put("icon",icon.take(20));put("minutes",minutes.coerceIn(0,24*60));put("price",price.coerceIn(1,1000000))}
+        if(id!=null){writableDatabase.update("rewards",v,"id=?",arrayOf(id.toString()));return id}
+        v.put("position",readableDatabase.rawQuery("SELECT COALESCE(MAX(position),-1)+1 FROM rewards",null).use{it.moveToFirst();it.getInt(0)})
+        return writableDatabase.insertOrThrow("rewards",null,v)
+    }
+    fun deleteReward(id:Long){writableDatabase.delete("rewards","id=?",arrayOf(id.toString()))}
+    /** Pays for a reward: one line in redemptions. The jar itself does not fall; only the spendable balance does. */
+    fun redeem(r:Reward,at:Long):Long = writableDatabase.insertOrThrow("redemptions",null,ContentValues().apply{
+        put("reward_id",r.id);put("name",r.name);put("icon",r.icon);put("minutes",r.minutes);put("price",r.price);put("at",at);put("started_at",0L);put("ended_at",0L)})
+    fun redemptions():List<Redemption> = readableDatabase.rawQuery("SELECT id,reward_id,name,icon,minutes,price,at,started_at,ended_at FROM redemptions ORDER BY at DESC,id DESC",null).use{c->
+        buildList{while(c.moveToNext())add(Redemption(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3),c.getInt(4),c.getInt(5),c.getLong(6),c.getLong(7),c.getLong(8)))}
+    }
+    fun spent():Int = readableDatabase.rawQuery("SELECT COALESCE(SUM(price),0) FROM redemptions",null).use{it.moveToFirst();it.getInt(0)}
+    fun startTicket(id:Long,at:Long){writableDatabase.update("redemptions",ContentValues().apply{put("started_at",at)},"id=? AND started_at=0",arrayOf(id.toString()))}
+    fun endTicket(id:Long,at:Long){writableDatabase.update("redemptions",ContentValues().apply{put("ended_at",at)},"id=? AND ended_at=0",arrayOf(id.toString()))}
+    /**
+     * Brings the jar back from a backup. It runs only on a jar that is still empty, so importing a file twice
+     * never doubles what was earned. Coins come back without their task, which is fine: the ledger is what counts.
+     */
+    fun importCoins(coins:org.json.JSONArray?,rewards:org.json.JSONArray?):Int {
+        if(coins==null&&rewards==null)return 0
+        if(this.coins().isNotEmpty()||this.rewards().isNotEmpty())return 0
+        var n=0
+        val db=writableDatabase;db.beginTransaction()
+        try{
+            if(coins!=null){
+                require(coins.length()<=50000)
+                for(i in 0 until coins.length()){
+                    val o=coins.optJSONObject(i)?:continue
+                    val amount=o.optInt("amount").coerceIn(0,CoinSettings.MAX_PER_P);val at=o.optLong("at")
+                    if(amount<=0||at<=0)continue
+                    db.insertOrThrow("coins",null,ContentValues().apply{put("task_id",0L);put("at",at);put("amount",amount);put("source",o.optInt("source").coerceIn(0,1))})
+                    n+=amount
+                }
+            }
+            if(rewards!=null){
+                require(rewards.length()<=500)
+                for(i in 0 until rewards.length()){
+                    val o=rewards.optJSONObject(i)?:continue
+                    val name=o.optString("name").take(80);val price=o.optInt("price")
+                    if(name.isBlank()||price<=0)continue
+                    db.insertOrThrow("rewards",null,ContentValues().apply{put("name",name);put("icon",o.optString("icon","gift").take(20));put("minutes",o.optInt("minutes").coerceIn(0,24*60));put("price",price);put("position",i)})
+                }
+            }
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+        return n
+    }
+    /** "ล้างข้อมูลโหลเหรียญ": every piece, reward and ticket goes. Tasks are untouched. */
+    fun clearCoinData(){
+        val db=writableDatabase;db.beginTransaction()
+        try{db.delete("coins",null,null);db.delete("rewards",null,null);db.delete("redemptions",null,null);db.setTransactionSuccessful()}finally{db.endTransaction()}
     }
 
     // ---------------------------------------------------------------- v0.12 notes after a task is done
