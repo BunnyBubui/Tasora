@@ -2,7 +2,13 @@ name: Tasora Android
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'Publish a GitHub Release from this commit (version is read from app/build.gradle.kts)'
+        type: boolean
+        default: false
 concurrency:
   group: tasora-${{ github.ref }}
   cancel-in-progress: true
@@ -11,6 +17,12 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      KEYSTORE_B64: ${{ secrets.TASORA_KEYSTORE_B64 }}
+      TASORA_STORE_PASS: ${{ secrets.TASORA_STORE_PASS }}
+      TASORA_KEY_ALIAS: ${{ secrets.TASORA_KEY_ALIAS }}
+      TASORA_KEY_PASS: ${{ secrets.TASORA_KEY_PASS }}
+      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.release }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -30,21 +42,69 @@ jobs:
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0"
           fi
           ls "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools"
-      - name: Compile and lint
+      - name: Read version
+        id: ver
+        shell: bash
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match versionName $VERSION" >&2
+            exit 1
+          fi
+      - name: Load signing key
+        shell: bash
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tasora.jks"
+            echo "TASORA_KEYSTORE=$RUNNER_TEMP/tasora.jks" >> "$GITHUB_ENV"
+            # Pasted secrets often carry a trailing newline or the NAME= prefix. Strip both.
+            clean() { printf '%s' "$2" | tr -d '[:space:]' | sed "s/^$1=//"; }
+            echo "TASORA_STORE_PASS=$(clean TASORA_STORE_PASS "$TASORA_STORE_PASS")" >> "$GITHUB_ENV"
+            echo "TASORA_KEY_ALIAS=$(clean TASORA_KEY_ALIAS "$TASORA_KEY_ALIAS")" >> "$GITHUB_ENV"
+            echo "TASORA_KEY_PASS=$(clean TASORA_KEY_PASS "$TASORA_KEY_PASS")" >> "$GITHUB_ENV"
+          elif [ "$PUBLISH" = "true" ]; then
+            echo "A release needs the signing key. Add the four TASORA_ secrets first." >&2
+            exit 1
+          else
+            echo "No signing key set. This build is signed with a temporary debug key and cannot update an installed copy."
+          fi
+      - name: Test, build and lint
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
-      - name: Prepare APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk Tasora-v0.4.0.apk
+      - name: Build release
+        if: env.PUBLISH == 'true'
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Prepare files
+        shell: bash
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/Tasora-test-v$VERSION.apk"
+          if [ "$PUBLISH" = "true" ]; then
+            cp app/build/outputs/apk/release/app-release.apk "dist/Tasora-v$VERSION.apk"
+            APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/35.0.0/apksigner)
+            "$APKSIGNER" verify --print-certs "dist/Tasora-v$VERSION.apk"
+            (cd dist && sha256sum "Tasora-v$VERSION.apk" > "Tasora-v$VERSION.apk.sha256")
+          fi
+          ls -l dist
       - uses: actions/upload-artifact@v4
         with:
-          name: Tasora-v0.4.0
-          path: Tasora-v0.4.0.apk
-      - name: Publish v0.4 pre-release
-        if: github.ref == 'refs/heads/main'
+          name: Tasora-v${{ steps.ver.outputs.version }}
+          path: dist/*
+      - name: Publish release
+        if: env.PUBLISH == 'true'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          if gh release view v0.4.0 >/dev/null 2>&1; then
-            gh release upload v0.4.0 Tasora-v0.4.0.apk --clobber
-          else
-            gh release create v0.4.0 Tasora-v0.4.0.apk --target "$GITHUB_SHA" --title "Tasora v0.4.0" --notes "ColorOS-inspired UI and OS-verified Focus Lock. Debug-signed preview." --prerelease
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Raise versionName and versionCode first." >&2
+            exit 1
           fi
+          NOTES="docs/releases/$TAG.txt"
+          if [ ! -f "$NOTES" ]; then echo "Tasora $VERSION" > "$RUNNER_TEMP/notes.txt"; NOTES="$RUNNER_TEMP/notes.txt"; fi
+          gh release create "$TAG" "dist/Tasora-v$VERSION.apk" "dist/Tasora-v$VERSION.apk.sha256" \
+            --target "$GITHUB_SHA" --title "Tasora $VERSION" --notes-file "$NOTES"

@@ -22,7 +22,7 @@ public final class TaskTree {
         if(filter==0) walk(groups,0,new boolean[0],rows);
         else {
             List<Task> sorted=new ArrayList<>(tasks);if(priority)sorted.sort(order);
-            for(Task t:sorted) if(filter==3 ? !t.done && t.reminder>0 && t.reminder<System.currentTimeMillis() : t.done==(filter==2)) rows.add(new Row(t,new boolean[0],true,false));
+            for(Task t:sorted) if(filter==3 ? !t.done && t.reminder>0 && (t.isDeadline()?t.dueAt():t.reminder)<System.currentTimeMillis() : t.done==(filter==2)) rows.add(new Row(t,new boolean[0],true,false));
         }
         return rows;
     }
