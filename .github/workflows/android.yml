@@ -58,6 +58,11 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tasora.jks"
             echo "TASORA_KEYSTORE=$RUNNER_TEMP/tasora.jks" >> "$GITHUB_ENV"
+            # Pasted secrets often carry a trailing newline or the NAME= prefix. Strip both.
+            clean() { printf '%s' "$2" | tr -d '[:space:]' | sed "s/^$1=//"; }
+            echo "TASORA_STORE_PASS=$(clean TASORA_STORE_PASS "$TASORA_STORE_PASS")" >> "$GITHUB_ENV"
+            echo "TASORA_KEY_ALIAS=$(clean TASORA_KEY_ALIAS "$TASORA_KEY_ALIAS")" >> "$GITHUB_ENV"
+            echo "TASORA_KEY_PASS=$(clean TASORA_KEY_PASS "$TASORA_KEY_PASS")" >> "$GITHUB_ENV"
           elif [ "$PUBLISH" = "true" ]; then
             echo "A release needs the signing key. Add the four TASORA_ secrets first." >&2
             exit 1
