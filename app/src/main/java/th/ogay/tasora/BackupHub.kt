@@ -1,11 +1,21 @@
 package th.ogay.tasora
 
+import android.accounts.Account
+import android.accounts.AccountManager
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.view.Gravity
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
@@ -20,18 +30,25 @@ import java.util.concurrent.Executors
  * [snapshot] is called on the main thread and returns the work of building the JSON, which then runs off it.
  * [restore] receives a checked backup and replaces the data in the app with it.
  */
-class BackupHub(private val a: Activity, private val snapshot: () -> (() -> String), private val restore: (String) -> Unit) {
-    companion object { const val REQ = 3417 }
+class BackupHub(private val a: Activity, private val snapshot: () -> (() -> String), private val restore: (String) -> Unit, private val onTool: (Int) -> Unit) {
+    companion object {
+        const val REQ = 3417
+        const val PICK = 3418
+        fun owns(request: Int) = request == REQ || request == PICK
+    }
 
     private val prefs = a.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val io = Executors.newSingleThreadExecutor()
     private var working: String? = null
     private var error = ""
     private var repaint: (() -> Unit)? = null
+    private var panelClose: () -> Unit = {}
     private var pending: ((String) -> Unit)? = null
     private var pendingFail: ((String, Boolean) -> Unit)? = null
 
     private val signedIn get() = prefs.getBoolean("bkOn", false)
+    private val photoFile get() = java.io.File(a.filesDir, "bk_photo.png")
+    private val name get() = prefs.getString("bkName", "").orEmpty()
     private val email get() = prefs.getString("bkEmail", "").orEmpty()
     private val last get() = prefs.getLong("bkLast", 0L)
     private var auto: Boolean
@@ -56,7 +73,9 @@ class BackupHub(private val a: Activity, private val snapshot: () -> (() -> Stri
     }
 
     private fun authorize(interactive: Boolean, ok: (String) -> Unit, bad: (String, Boolean) -> Unit) {
-        val req = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(Backups.SCOPE))).build()
+        val b = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(Backups.SCOPE)))
+        if (email.isNotBlank()) b.setAccount(Account(email, "com.google"))
+        val req = b.build()
         Identity.getAuthorizationClient(a).authorize(req)
             .addOnSuccessListener { r ->
                 if (r.hasResolution()) {
@@ -74,16 +93,33 @@ class BackupHub(private val a: Activity, private val snapshot: () -> (() -> Stri
         val token = r.accessToken
         if (token.isNullOrBlank()) { bad("Google ไม่ส่งสิทธิ์กลับมา", false); return }
         val mail = try { r.toGoogleSignInAccount()?.email } catch (_: Exception) { null }
-        prefs.edit().putBoolean("bkOn", true).apply { if (!mail.isNullOrBlank()) putString("bkEmail", mail) }.apply()
+        prefs.edit().putBoolean("bkOn", true).apply { if (!mail.isNullOrBlank() && email.isBlank()) putString("bkEmail", mail) }.apply()
         ok(token)
     }
 
-    /** Called from the activity when the consent screen closes. */
-    fun onResult(result: Int, data: Intent?) {
+    /** Opens the phone's own list of Google accounts, so switching is one tap. */
+    fun pick() {
+        if (working != null) return
+        val intent = AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null)
+        try { a.startActivityForResult(intent, PICK) } catch (_: Exception) { fail("เปิดรายชื่อบัญชีไม่ได้") }
+    }
+
+    /** Called from the activity when the account list or the consent screen closes. */
+    fun onResult(request: Int, result: Int, data: Intent?) {
+        if (request == PICK) {
+            val chosen = if (result == Activity.RESULT_OK) data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME) else null
+            if (chosen.isNullOrBlank()) return
+            if (chosen != email) {
+                prefs.edit().putString("bkEmail", chosen).remove("bkName").remove("bkLast").remove("bkHash").remove("bkInfo").apply()
+                photoFile.delete()
+            }
+            run(true)
+            return
+        }
         val ok = pending; val bad = pendingFail
         pending = null; pendingFail = null
         if (ok == null || bad == null) return
-        if (result != Activity.RESULT_OK || data == null) { bad("ยกเลิกการอนุญาต", false); return }
+        if (result != Activity.RESULT_OK || data == null) { bad("ยกเลิก หรือ Google ไม่รับรหัสแอป (ตรวจการตั้งค่าใน Google Cloud)", false); return }
         try {
             accept(Identity.getAuthorizationClient(a).getAuthorizationResultFromIntent(data), ok, bad)
         } catch (e: ApiException) {
@@ -94,6 +130,7 @@ class BackupHub(private val a: Activity, private val snapshot: () -> (() -> Stri
     /** Signs in (choosing the account on first use) and backs up straight away. */
     fun run(manual: Boolean) {
         if (working != null) return
+        if (manual && email.isBlank()) { pick(); return }
         busy("กำลังสำรอง")
         authorize(manual, { token -> upload(token, manual) }, { msg, _ -> ui { if (manual) fail(msg) else { working = null; error = msg; repaint?.invoke() } } })
     }
@@ -102,6 +139,8 @@ class BackupHub(private val a: Activity, private val snapshot: () -> (() -> Stri
         val make = snapshot()
         io.execute {
             try {
+                val api0 = DriveApi(token)
+                try { loadProfile(api0) } catch (_: Exception) {}
                 val json = make()
                 val meta = Backups.check(json)
                 val h = Backups.hash(json)
@@ -117,6 +156,34 @@ class BackupHub(private val a: Activity, private val snapshot: () -> (() -> Stri
             } catch (e: Exception) {
                 ui { fail("สำรองไม่สำเร็จ") }
             }
+        }
+    }
+
+    private fun loadProfile(api: DriveApi) {
+        val me = api.about() ?: return
+        prefs.edit().putString("bkName", me.name).apply { if (me.email.isNotBlank()) putString("bkEmail", me.email) }.apply()
+        val link = me.photo ?: return
+        val bytes = DriveApi.download(link.replace(Regex("=s\\d+"), "=s256")) ?: return
+        val src = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
+        val d = minOf(src.width, src.height)
+        val out = Bitmap.createBitmap(d, d, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        c.drawCircle(d / 2f, d / 2f, d / 2f, paint)
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        c.drawBitmap(src, Rect((src.width - d) / 2, (src.height - d) / 2, (src.width + d) / 2, (src.height + d) / 2), Rect(0, 0, d, d), paint)
+        photoFile.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun avatar(): android.view.View {
+        val size = a.px(48)
+        val bmp = if (photoFile.exists()) BitmapFactory.decodeFile(photoFile.path) else null
+        if (bmp != null) return ImageView(a).apply { setImageBitmap(bmp); layoutParams = LinearLayout.LayoutParams(size, size) }
+        val letter = (name.ifBlank { email }).firstOrNull()?.uppercase() ?: "G"
+        return a.text(letter, 20f, a.getColor(R.color.on_accent), true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(a.getColor(R.color.accent), size / 2f)
+            layoutParams = LinearLayout.LayoutParams(size, size)
         }
     }
 
@@ -149,7 +216,8 @@ class BackupHub(private val a: Activity, private val snapshot: () -> (() -> Stri
     }
 
     private fun forget() {
-        prefs.edit().remove("bkOn").remove("bkEmail").remove("bkLast").remove("bkHash").remove("bkInfo").apply()
+        photoFile.delete()
+        prefs.edit().remove("bkName").remove("bkOn").remove("bkEmail").remove("bkLast").remove("bkHash").remove("bkInfo").apply()
         error = ""
         repaint?.invoke()
     }
@@ -194,13 +262,27 @@ class BackupHub(private val a: Activity, private val snapshot: () -> (() -> Stri
                 body.addView(card().apply {
                     addView(a.text("ไฟล์อยู่ในโฟลเดอร์ซ่อนของแอปใน Drive ของคุณ ไม่ขึ้นในหน้า Drive ปกติ และแอปอื่นหรือคนอื่นมองไม่เห็น แอปเข้าถึงได้เฉพาะไฟล์ของตัวเอง ไม่แตะไฟล์อื่นใน Drive", 13f, a.getColor(R.color.muted)).apply { setLineSpacing(0f, 1.25f) })
                 }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.px(14) })
+                body.addView(a.text("ไม่ใช้ Google? ใช้ไฟล์แทน:", 12f, a.getColor(R.color.muted)).apply { setPadding(a.px(6), a.px(12), 0, 0) })
+                val t0 = LinearLayout(a)
+                t0.addView(a.text("ส่งออก JSON", 13f, a.getColor(R.color.accent), true).apply { setPadding(a.px(6), a.px(8), a.px(14), a.px(4)); setOnClickListener { panelClose(); onTool(3) } })
+                t0.addView(a.text("นำเข้า JSON", 13f, a.getColor(R.color.accent), true).apply { setPadding(a.px(6), a.px(8), a.px(14), a.px(4)); setOnClickListener { panelClose(); onTool(4) } })
+                body.addView(t0)
                 if (error.isNotBlank()) body.addView(a.text(error, 13f, a.getColor(R.color.urgent)).apply { setPadding(a.px(6), a.px(10), a.px(6), 0) })
-                body.addView(button(if (w != null) "กรุณารอ" else "เลือกบัญชี Google", true, w == null) { run(true) }, LinearLayout.LayoutParams(MATCH, a.px(52)).apply { topMargin = a.px(14) })
+                body.addView(button(if (w != null) "กรุณารอ" else "เลือกบัญชี Google", true, w == null) { pick() }, LinearLayout.LayoutParams(MATCH, a.px(52)).apply { topMargin = a.px(14) })
                 return
             }
             body.addView(card().apply {
-                addView(a.text(email.ifBlank { "บัญชี Google" }, 15f, a.getColor(R.color.ink), true))
-                addView(a.text("บัญชีที่สำรองไปเก็บ", 12f, a.getColor(R.color.muted)))
+                val row0 = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL }
+                row0.addView(avatar())
+                val col0 = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(a.px(12), 0, a.px(8), 0) }
+                col0.addView(a.text(name.ifBlank { "บัญชี Google" }, 16f, a.getColor(R.color.ink), true))
+                if (email.isNotBlank()) col0.addView(a.text(email, 13f, a.getColor(R.color.muted)))
+                row0.addView(col0, lp(0, WRAP, 1f))
+                row0.addView(a.text("เปลี่ยน", 14f, a.getColor(R.color.accent), true).apply {
+                    setPadding(a.px(12), a.px(8), a.px(4), a.px(8))
+                    setOnClickListener { Haptics.tap(it); pick() }
+                })
+                addView(row0)
             }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.px(8) })
             val (title, sub) = when {
                 w != null -> w to "ครู่เดียว"
@@ -229,6 +311,10 @@ class BackupHub(private val a: Activity, private val snapshot: () -> (() -> Stri
             body.addView(row, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.px(10) })
             body.addView(button(if (w != null) "กรุณารอ" else "สำรองตอนนี้", true, w == null) { run(true) }, LinearLayout.LayoutParams(MATCH, a.px(52)).apply { topMargin = a.px(14) })
             body.addView(button("กู้คืนจากสำรอง", false, w == null) { restoreNow() }, LinearLayout.LayoutParams(MATCH, a.px(52)).apply { topMargin = a.px(10) })
+            val tools = LinearLayout(a).apply { gravity = Gravity.CENTER }
+            tools.addView(a.text("ส่งออกไฟล์ JSON", 13f, a.getColor(R.color.accent), true).apply { setPadding(a.px(12), a.px(14), a.px(12), a.px(6)); setOnClickListener { panelClose(); onTool(3) } })
+            tools.addView(a.text("นำเข้าไฟล์ JSON", 13f, a.getColor(R.color.accent), true).apply { setPadding(a.px(12), a.px(14), a.px(12), a.px(6)); setOnClickListener { panelClose(); onTool(4) } })
+            body.addView(tools, LinearLayout.LayoutParams(MATCH, WRAP))
             body.addView(a.text("ออกจากบัญชีนี้", 13f, a.getColor(R.color.urgent), true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, a.px(14), 0, a.px(6))
@@ -236,6 +322,7 @@ class BackupHub(private val a: Activity, private val snapshot: () -> (() -> Stri
             }, LinearLayout.LayoutParams(MATCH, WRAP))
             body.addView(a.text("ออกจากบัญชีแค่หยุดสำรองในเครื่องนี้ ไฟล์ที่สำรองไว้ใน Drive ยังอยู่ ถ้าจะยกเลิกสิทธิ์ของแอป ทำได้ที่หน้าบัญชี Google ส่วนความปลอดภัย", 12f, a.getColor(R.color.muted)).apply { setLineSpacing(0f, 1.25f); setPadding(a.px(6), 0, a.px(6), 0) })
         }
+        panelClose = { panel.close() }
         repaint = { fill() }
         fill()
         panel.open()

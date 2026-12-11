@@ -11,6 +11,8 @@ import java.time.Instant
 /** A reason a backup step failed, already worded for the person. */
 class BackupError(val reason: String) : Exception(reason)
 
+class DriveProfile(val name: String, val email: String, val photo: String?)
+
 class DriveFile(val id: String, val modified: Long, val size: Long)
 
 /** What a backup file holds, for the summary line and for checking it before it replaces anything. */
@@ -121,5 +123,19 @@ class DriveApi(private val token: String, private val base: String = "https://ww
         send(url, "POST", override = if (id != null) "PATCH" else null, type = "multipart/related; boundary=$boundary", body = Backups.multipart(boundary, meta, json))
     }
 
+    fun about(): DriveProfile? {
+        val u = org.json.JSONObject(send(base + "/drive/v3/about?fields=" + enc("user(displayName,emailAddress,photoLink)"), "GET")).optJSONObject("user") ?: return null
+        return DriveProfile(u.optString("displayName"), u.optString("emailAddress"), u.optString("photoLink").takeIf { it.startsWith("https://") })
+    }
+
     fun read(id: String): String = send(base + "/drive/v3/files/" + enc(id) + "?alt=media", "GET")
+
+    companion object {
+        /** Downloads a small public picture, such as the profile photo. Returns null on any failure. */
+        fun download(url: String): ByteArray? = try {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 10000; c.readTimeout = 15000
+            try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() }.takeIf { it.size < 2_000_000 } else null } finally { c.disconnect() }
+        } catch (_: Exception) { null }
+    }
 }
