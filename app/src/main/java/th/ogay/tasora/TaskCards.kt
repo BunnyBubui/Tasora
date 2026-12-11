@@ -123,8 +123,8 @@ class TaskCards(
             maxLines = 1
             if (pill != 0) {
                 background = rounded(pill, c.pxf(10))
-                setPadding(c.px(7), 0, c.px(7), 0)
-                height = c.px(20)
+                setPadding(c.px(10), 0, c.px(10), 0)
+                height = c.px(24)
             }
             if (icon != 0) {
                 val d = c.getDrawable(icon)?.mutate()
@@ -320,7 +320,7 @@ class TaskCards(
         val header = LinearLayout(c).apply {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = c.px(68)
-            setPadding(0, c.px(6), c.px(2), c.px(6))
+            setPadding(0, c.px(6), c.px(8), c.px(6))
         }
         val g = grip(c, 28, 52, "ลากเพื่อย้ายลำดับ " + t.title).apply { setPadding(c.px(6), 0, 0, 0) }
         if (cardDrag != null && card.nested && sortable) {
@@ -336,7 +336,7 @@ class TaskCards(
         header.addView(checkArea(c, t, 44, 48, 28, if (has) doneN.toFloat() / kids.size else null))
         val texts = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(c.px(2), c.px(4), c.px(4), c.px(4))
+            setPadding(c.px(6), c.px(6), c.px(8), c.px(6))
             isClickable = true
             isFocusable = true
             setOnClickListener { open(t) }
@@ -412,7 +412,7 @@ class TaskCards(
             row.addView(checkArea(c, k, 40, 44, 22, null))
             val col = LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(c.px(2), c.px(6), c.px(4), c.px(6))
+                setPadding(c.px(6), c.px(6), c.px(8), c.px(6))
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { open(k) }
@@ -435,7 +435,7 @@ class TaskCards(
                     val tone = if (kOpen) accent else muted
                     row.addView(LinearLayout(c).apply {
                         gravity = Gravity.CENTER_VERTICAL
-                        setPadding(c.px(10), 0, c.px(6), 0)
+                        setPadding(c.px(12), 0, c.px(8), 0)
                         background = rounded(c.getColor(if (kOpen) R.color.tinted else R.color.surface), c.pxf(16))
                         isClickable = true
                         isFocusable = true
@@ -448,7 +448,7 @@ class TaskCards(
                 } else {
                     row.addView(c.text("$subDone/${sub.size}", 12f, accent, true).apply {
                         gravity = Gravity.CENTER
-                        setPadding(c.px(8), 0, c.px(10), 0)
+                        setPadding(c.px(12), 0, c.px(12), 0)
                         background = rounded(c.getColor(R.color.tinted), c.pxf(16))
                         val d = c.getDrawable(R.drawable.ic_flow)?.mutate()
                         d?.setBounds(0, 0, c.px(14), c.px(14))
