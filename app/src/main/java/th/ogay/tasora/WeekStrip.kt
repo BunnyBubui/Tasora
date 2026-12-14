@@ -134,16 +134,20 @@ class WeekStrip(c: Context, private val page: (LocalDate) -> View, private val o
 }
 
 /**
- * Drawn behind one week of the strip: a soft purple band from today to the next appointment, and a thin amber line
- * with a dot from today to the next deadline. Each is cut to the days of this week.
+ * Drawn behind one week of the strip: a soft purple band from today to the last appointment, and a thin amber line
+ * from today to the last deadline, with a ring on every appointment day and a dot on every deadline day.
+ * Each is cut to the days of this week.
  */
 class WeekBand(c: Context, private val monday: LocalDate, private val today: LocalDate,
-               private val apptDay: LocalDate?, private val dlDay: LocalDate?) : View(c) {
+               private val apptDays: List<LocalDate>, private val dlDays: List<LocalDate>) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val r = RectF()
     private val apptSoft = c.getColor(R.color.appt_soft)
+    private val apptLine = c.getColor(R.color.appt_line)
     private val dlLine = c.getColor(R.color.dl_line)
     private val dl = c.getColor(R.color.dl)
+    private val apptFar = apptDays.maxOrNull()
+    private val dlFar = dlDays.maxOrNull()
 
     /** The days of this week inside today..to, as column numbers 0 to 6, or null when none are. */
     private fun cols(to: LocalDate?): IntRange? {
@@ -155,32 +159,44 @@ class WeekBand(c: Context, private val monday: LocalDate, private val today: Loc
         return a..b
     }
 
+    private fun col(d: LocalDate): Int? = if (d.isBefore(monday) || d.isAfter(monday.plusDays(6))) null else Ahead.days(monday, d)
+
     override fun onDraw(canvas: Canvas) {
         val cw = width / 7f
         val cy = context.pxf(41)
         p.style = Paint.Style.FILL
-        cols(apptDay)?.let { range ->
+        cols(apptFar)?.let { range ->
             val h = context.pxf(15)
             p.color = apptSoft
             val first = range.first; val last = range.last
             val startsHere = monday.plusDays(first.toLong()) == today
-            val endsHere = monday.plusDays(last.toLong()) == apptDay
+            val endsHere = monday.plusDays(last.toLong()) == apptFar
             val l = if (startsHere) first * cw + cw / 2 else first * cw
             val rr = if (endsHere) last * cw + cw / 2 else (last + 1) * cw
             if (l < rr) { r.set(l, cy - h, rr, cy + h); canvas.drawRect(r, p) }
             if (startsHere) canvas.drawCircle(first * cw + cw / 2, cy, h, p)
             if (endsHere) canvas.drawCircle(last * cw + cw / 2, cy, h, p)
         }
-        cols(dlDay)?.let { range ->
+        apptDays.filter { it.isAfter(today) }.distinct().forEach { d ->
+            val k = col(d) ?: return@forEach
+            p.style = Paint.Style.STROKE; p.strokeWidth = context.pxf(1.5f); p.color = apptLine
+            canvas.drawCircle(k * cw + cw / 2, cy, context.pxf(15) - context.pxf(0.75f), p)
+            p.style = Paint.Style.FILL
+        }
+        cols(dlFar)?.let { range ->
             val y = context.pxf(74)
             val first = range.first; val last = range.last
             val startsHere = monday.plusDays(first.toLong()) == today
-            val endsHere = monday.plusDays(last.toLong()) == dlDay
+            val endsHere = monday.plusDays(last.toLong()) == dlFar
             val l = if (startsHere) first * cw + cw / 2 else first * cw
             val rr = if (endsHere) last * cw + cw / 2 else (last + 1) * cw
             p.color = dlLine
             if (l < rr) { r.set(l, y - context.pxf(1.5f), rr, y + context.pxf(1.5f)); canvas.drawRoundRect(r, context.pxf(1.5f), context.pxf(1.5f), p) }
-            if (endsHere) { p.color = dl; canvas.drawCircle(last * cw + cw / 2, y, context.pxf(4), p) }
+        }
+        dlDays.filter { it.isAfter(today) }.distinct().forEach { d ->
+            val k = col(d) ?: return@forEach
+            p.color = dl
+            canvas.drawCircle(k * cw + cw / 2, context.pxf(74), context.pxf(4), p)
         }
     }
 }

@@ -253,8 +253,8 @@ class DayActivity : Activity() {
         val today = LocalDate.now()
         val now = System.currentTimeMillis()
         val page = FrameLayout(this).apply { setPadding(dp(8), 0, dp(8), 0) }
-        page.addView(WeekBand(this, monday, today, Ahead.appointments(all, now).firstOrNull()?.let { Clock.dayOf(it.start) },
-            Ahead.deadlines(all).firstOrNull { !Deadline.overdue(it, now) }?.let { Clock.dayOf(it.reminder) }), FrameLayout.LayoutParams(MATCH, MATCH))
+        page.addView(WeekBand(this, monday, today, Ahead.appointments(all, now).map { Clock.dayOf(it.start) },
+            Ahead.deadlines(all).filter { !Deadline.overdue(it, now) }.map { Clock.dayOf(it.reminder) }), FrameLayout.LayoutParams(MATCH, MATCH))
         val row = LinearLayout(this)
         for (i in 0 until 7) {
             val d = monday.plusDays(i.toLong())

@@ -204,8 +204,9 @@ class AheadSheet(private val a: Activity, private val deadlines: Boolean, privat
 }
 
 /**
- * v0.14 month sheet, opened from the date under the day view's title. A purple band runs from today to the next
- * appointment and an amber line from today to the next deadline. Tapping a day opens it.
+ * v0.14 month sheet, opened from the date under the day view's title. A purple band runs from today to the last
+ * appointment and an amber line from today to the last deadline, with a ring or dot on every one of them.
+ * Tapping a day opens it.
  */
 class MonthSheet(private val a: Activity, private val selected: LocalDate, private val tasks: List<Task>, private val onPick: (LocalDate) -> Unit) {
     private var month = selected.withDayOfMonth(1)
@@ -216,6 +217,10 @@ class MonthSheet(private val a: Activity, private val selected: LocalDate, priva
     private val nextDl = Ahead.deadlines(tasks).firstOrNull { !Deadline.overdue(it, now) }
     private val apptDay = nextAppt?.let { Clock.dayOf(it.start) }
     private val dlDay = nextDl?.let { Clock.dayOf(it.reminder) }
+    private val apptEnds = Ahead.appointments(tasks, now).map { Clock.dayOf(it.start) }.filter { it.isAfter(today) }.toHashSet()
+    private val dlEnds = Ahead.deadlines(tasks).filter { !Deadline.overdue(it, now) }.map { Clock.dayOf(it.reminder) }.filter { it.isAfter(today) }.toHashSet()
+    private val apptFar = apptEnds.maxOrNull()
+    private val dlFar = dlEnds.maxOrNull()
     private val workDays = tasks.filter { it.kind == Task.TASK && it.hasRange() }.map { Clock.dayOf(it.start) }.toHashSet()
     private val apptDays = tasks.filter { it.isAppointment && it.hasRange() }.map { Clock.dayOf(it.start) }.toHashSet()
     private val dlDays = tasks.filter { it.isDeadline && !it.done && it.reminder > 0 }.map { Clock.dayOf(it.reminder) }.toHashSet()
@@ -250,8 +255,8 @@ class MonthSheet(private val a: Activity, private val selected: LocalDate, priva
         legend.addView(key(a.getColor(R.color.accent), "มีงาน"))
         legend.addView(key(a.getColor(R.color.appt), "มีนัด"))
         legend.addView(key(a.getColor(R.color.dl), "เดตไลน์"))
-        if (apptDay != null) legend.addView(key(a.getColor(R.color.appt_line), "แถบม่วง ถึงนัดถัดไป"))
-        if (dlDay != null) legend.addView(key(a.getColor(R.color.dl_line), "เส้นอำพัน ถึงเดตไลน์ถัดไป"))
+        if (apptFar != null) legend.addView(key(a.getColor(R.color.appt_line), "แถบม่วง ถึงนัดสุดท้าย"))
+        if (dlFar != null) legend.addView(key(a.getColor(R.color.dl_line), "เส้นอำพัน ถึงเดตไลน์สุดท้าย"))
         panel.body.addView(legend, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(a.px(4), a.px(12), a.px(4), 0) })
 
         val ad = apptDay
@@ -300,20 +305,21 @@ class MonthSheet(private val a: Activity, private val selected: LocalDate, priva
                 val col = i % 7
                 val cx = col * cw + cw / 2
                 val cy = (i / 7) * ch + ch / 2 - a.pxf(3)
-                if (between(d, apptDay)) {
+                if (between(d, apptFar)) {
                     p.style = Paint.Style.FILL; p.color = a.getColor(R.color.appt_soft)
                     val l = if (d == today) cx else col * cw
-                    val rr = if (d == apptDay) cx else (col + 1) * cw
+                    val rr = if (d == apptFar) cx else (col + 1) * cw
                     if (l < rr) { r.set(l, cy - rad, rr, cy + rad); canvas.drawRect(r, p) }
-                    if (d == today || d == apptDay) canvas.drawCircle(cx, cy, rad, p)
+                    if (d == today || d == apptFar) canvas.drawCircle(cx, cy, rad, p)
+                    if (d in apptEnds) { p.style = Paint.Style.STROKE; p.strokeWidth = a.pxf(1.5f); p.color = a.getColor(R.color.appt_line); canvas.drawCircle(cx, cy, rad - a.pxf(0.75f), p); p.style = Paint.Style.FILL }
                 }
-                if (between(d, dlDay)) {
+                if (between(d, dlFar)) {
                     p.style = Paint.Style.FILL; p.color = a.getColor(R.color.dl_line)
                     val l = if (d == today) cx else col * cw
-                    val rr = if (d == dlDay) cx else (col + 1) * cw
+                    val rr = if (d == dlFar) cx else (col + 1) * cw
                     val y = cy + rad + a.pxf(3)
                     if (l < rr) { r.set(l, y - a.pxf(1.25f), rr, y + a.pxf(1.25f)); canvas.drawRect(r, p) }
-                    if (d == dlDay) { p.color = a.getColor(R.color.dl); canvas.drawCircle(cx, y, a.pxf(3.5f), p) }
+                    if (d in dlEnds) { p.color = a.getColor(R.color.dl); canvas.drawCircle(cx, y, a.pxf(3.5f), p) }
                 }
                 val sel = d == selected
                 if (sel) { p.style = Paint.Style.FILL; p.color = a.getColor(R.color.accent); canvas.drawCircle(cx, cy, rad, p) }
