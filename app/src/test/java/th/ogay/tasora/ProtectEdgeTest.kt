@@ -117,4 +117,29 @@ class ProtectEdgeTest {
     @Test fun theLabelReadsAsStartAndWake() {
         assertEquals("นอน 22:30 ถึง 06:30", Protect().label())
     }
+
+    @Test fun mealBandsShowOnlyOnTheChosenWeekdays() {
+        // Wednesday is bit 2 (Monday = bit 0). Keep Monday to Friday and drop the weekend.
+        val p = Protect(mealsOn = true, mealDays = 0b0011111)
+        assertEquals(3, p.mealPieces(wed).size)
+        assertEquals(3, p.mealPieces(LocalDate.of(2026, 12, 11)).size)
+        assertTrue(p.mealPieces(LocalDate.of(2026, 12, 12)).isEmpty())
+        assertTrue(p.mealPieces(LocalDate.of(2026, 12, 13)).isEmpty())
+        assertTrue(Protect(mealsOn = false).mealPieces(wed).isEmpty())
+        assertTrue(Protect(mealsOn = true, mealDays = 0).mealPieces(wed).isEmpty())
+    }
+
+    @Test fun mealDaysSurviveSavingAndOldBackupsKeepEveryDay() {
+        val p = Protect(mealsOn = true, mealDays = 0b1100001)
+        assertEquals(0b1100001, Protect.fromJson(JSONObject(p.json().toString()))!!.mealDays)
+        // A backup written before this setting existed has no "mealDays", so every day stays on.
+        assertEquals(0x7F, Protect.fromJson(JSONObject("""{"mealsOn":true}"""))!!.mealDays)
+        assertEquals(0x7F, Protect.fromJson(JSONObject("""{"mealDays":9999}"""))!!.mealDays)
+    }
+
+    @Test fun theSleepRefusalIsGentleAndSaysTheMinutes() {
+        val msg = Protect.refusal(45)
+        assertTrue(msg.contains("45 นาที"))
+        assertTrue(msg.contains("ตั้งทับไม่ได้"))
+    }
 }

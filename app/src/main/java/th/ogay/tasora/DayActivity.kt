@@ -632,7 +632,7 @@ class DayTimeline(c: Context) : View(c) {
             smallP.typeface = null
             if (sub != null) { smallP.color = muted; canvas.drawText(sub, x + sz + context.pxf(6), y + sz * 0.85f + context.pxf(16), smallP) }
         }
-        guard.mealPieces().forEachIndexed { i, p ->
+        guard.mealPieces(day).forEachIndexed { i, p ->
             val top = yOf(p[0]) + 1; val bottom = yOf(p[1]) - 1
             hatch(top, bottom, Color.argb(140, Color.red(cardC), Color.green(cardC), Color.blue(cardC)), Color.argb(26, Color.red(muted), Color.green(muted), Color.blue(muted)), context.pxf(9), context.pxf(3))
             if (bottom - top > context.pxf(24)) tag(meal, Protect.mealNames.getOrElse(i) { "กินข้าว" }, null, top, muted)

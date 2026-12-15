@@ -9,8 +9,8 @@ android {
         applicationId = "com.app.tasora"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
-        versionName = "1.3.4"
+        versionCode = 35
+        versionName = "1.3.5"
     }
     // The signing key comes from the environment (CI writes it from GitHub secrets), never from the repository.
     // With one fixed key, each new build installs over the last one without losing data.

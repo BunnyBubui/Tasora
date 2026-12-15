@@ -25,7 +25,9 @@ data class Protect(
     val days: Int = 0x7F,
     val skip: Long = -1L,
     val mealsOn: Boolean = false,
-    val meals: List<IntArray> = listOf(intArrayOf(7 * 60, 7 * 60 + 30), intArrayOf(12 * 60, 13 * 60), intArrayOf(18 * 60, 19 * 60))
+    val meals: List<IntArray> = listOf(intArrayOf(7 * 60, 7 * 60 + 30), intArrayOf(12 * 60, 13 * 60), intArrayOf(18 * 60, 19 * 60)),
+    /** One bit per weekday the meal bands show on, Monday = bit 0. */
+    val mealDays: Int = 0x7F
 ) {
     val crosses: Boolean get() = sleepStart > sleepEnd
 
@@ -69,10 +71,15 @@ data class Protect(
 
     fun mealPieces(): List<IntArray> = if (mealsOn) meals.filter { it[1] > it[0] } else emptyList()
 
+    /** The meal bands that show on [day], which is none on a weekday the person has switched off. */
+    fun mealPieces(day: LocalDate): List<IntArray> =
+        if ((mealDays shr (day.dayOfWeek.value - 1)) and 1 == 1) mealPieces() else emptyList()
+
     fun label(): String = "นอน " + Clock.hhmm(sleepStart) + " ถึง " + Clock.hhmm(sleepEnd)
 
     fun json(): JSONObject = JSONObject().put("sleepOn", sleepOn).put("sleepStart", sleepStart).put("sleepEnd", sleepEnd).put("days", days)
         .put("mealsOn", mealsOn).put("meals", JSONArray().apply { meals.forEach { put(JSONArray().put(it[0]).put(it[1])) } })
+        .put("mealDays", mealDays)
 
     companion object {
         val mealNames = arrayOf("ข้าวเช้า", "ข้าวเที่ยง", "ข้าวเย็น")
@@ -84,13 +91,13 @@ data class Protect(
                 intArrayOf(p.getInt("meal${i}s", d[0]), p.getInt("meal${i}e", d[1]))
             }
             return Protect(p.getBoolean("sleepOn", false), p.getInt("sleepStart", 1350), p.getInt("sleepEnd", 390),
-                p.getInt("days", 0x7F), p.getLong("skip", -1L), p.getBoolean("mealsOn", false), meals)
+                p.getInt("days", 0x7F), p.getLong("skip", -1L), p.getBoolean("mealsOn", false), meals, p.getInt("mealDays", 0x7F))
         }
 
         fun save(c: Context, v: Protect) {
             val e = c.getSharedPreferences("protect", 0).edit()
                 .putBoolean("sleepOn", v.sleepOn).putInt("sleepStart", v.sleepStart).putInt("sleepEnd", v.sleepEnd)
-                .putInt("days", v.days).putLong("skip", v.skip).putBoolean("mealsOn", v.mealsOn)
+                .putInt("days", v.days).putLong("skip", v.skip).putBoolean("mealsOn", v.mealsOn).putInt("mealDays", v.mealDays)
             v.meals.forEachIndexed { i, m -> e.putInt("meal${i}s", m[0]).putInt("meal${i}e", m[1]) }
             e.apply()
         }
@@ -104,11 +111,11 @@ data class Protect(
                 if (a != null) intArrayOf(a.optInt(0).coerceIn(0, 1440), a.optInt(1).coerceIn(0, 1440)) else d.meals[i]
             }
             return Protect(o.optBoolean("sleepOn"), o.optInt("sleepStart", 1350).coerceIn(0, 1439), o.optInt("sleepEnd", 390).coerceIn(0, 1439),
-                o.optInt("days", 0x7F) and 0x7F, -1L, o.optBoolean("mealsOn"), meals)
+                o.optInt("days", 0x7F) and 0x7F, -1L, o.optBoolean("mealsOn"), meals, o.optInt("mealDays", 0x7F) and 0x7F)
         }
 
         /** The words shown when a range is refused, with the minutes. */
-        fun refusal(minutes: Int): String = "เวลานี้ทับช่วงนอน " + minutes + " นาที ช่วงนอนกันไว้ จึงตั้งเวลาทับไม่ได้"
+        fun refusal(minutes: Int): String = "เวลานี้ทับช่วงนอน " + minutes + " นาที ตั้งทับไม่ได้ ลองขยับออกมาสักนิดดีไหม พรุ่งนี้จะได้ไปต่อสบายขึ้น"
     }
 }
 
@@ -203,6 +210,25 @@ class ProtectSheet(private val a: Activity, private val changed: () -> Unit) {
         pressable()
     }
 
+    /** Seven weekday chips. [mask] has one bit per weekday, Monday = bit 0. */
+    private fun dayChips(mask: Int, red: Boolean, describe: (Int, Boolean) -> String, flip: (Int) -> Unit): View {
+        val chips = LinearLayout(a)
+        val hue = a.getColor(if (red) R.color.urgent else R.color.accent)
+        val soft = a.getColor(if (red) R.color.urgent_soft else R.color.tinted)
+        Clock.shortDays.forEachIndexed { i, d ->
+            val on = (mask shr i) and 1 == 1
+            chips.addView(a.text(d, 14f, if (on) hue else a.getColor(R.color.muted), on).apply {
+                gravity = Gravity.CENTER
+                background = rounded(if (on) soft else a.getColor(R.color.surface), a.pxf(18))
+                isClickable = true; isFocusable = true
+                contentDescription = describe(i, on)
+                setOnClickListener { Haptics.tick(it); flip(mask xor (1 shl i)) }
+                pressable()
+            }, lp(0, a.px(36), 1f).apply { if (i > 0) marginStart = a.px(6) })
+        }
+        return chips
+    }
+
     private fun paint() {
         val urgent = a.getColor(R.color.urgent)
         sleepBox.removeAllViews()
@@ -216,18 +242,7 @@ class ProtectSheet(private val a: Activity, private val changed: () -> Unit) {
             val len = ((v.sleepEnd - v.sleepStart) + 1440) % 1440
             s.addView(a.text("นอน " + Clock.length(len) + if (v.crosses) " ข้ามเที่ยงคืน" else "", 12f, a.getColor(R.color.muted)),
                 LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(a.px(4), a.px(8), 0, 0) })
-            val chips = LinearLayout(a)
-            Clock.shortDays.forEachIndexed { i, d ->
-                val on = (v.days shr i) and 1 == 1
-                chips.addView(a.text(d, 14f, a.getColor(if (on) R.color.urgent else R.color.muted), on).apply {
-                    gravity = Gravity.CENTER
-                    background = rounded(a.getColor(if (on) R.color.urgent_soft else R.color.surface), a.pxf(18))
-                    isClickable = true; isFocusable = true
-                    contentDescription = "คืนวัน" + Clock.weekdays[i] + if (on) " กันไว้" else " ไม่กันไว้"
-                    setOnClickListener { Haptics.tick(it); store(v.copy(days = v.days xor (1 shl i))) }
-                    pressable()
-                }, lp(0, a.px(36), 1f).apply { if (i > 0) marginStart = a.px(6) })
-            }
+            val chips = dayChips(v.days, true, { i, on -> "คืนวัน" + Clock.weekdays[i] + if (on) " กันไว้" else " ไม่กันไว้" }) { m -> store(v.copy(days = m)) }
             s.addView(a.text("คืนที่กันไว้ นับจากวันที่เข้านอน", 12f, a.getColor(R.color.muted)), LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(a.px(4), a.px(12), 0, a.px(6)) })
             s.addView(chips, LinearLayout.LayoutParams(MATCH, WRAP))
             s.addView(View(a).apply { setBackgroundColor(a.getColor(R.color.line)) }, LinearLayout.LayoutParams(MATCH, a.px(1)).apply { setMargins(0, a.px(14), 0, a.px(12)) })
@@ -265,6 +280,11 @@ class ProtectSheet(private val a: Activity, private val changed: () -> Unit) {
             row.addView(a.text("ถึง", 13f, a.getColor(R.color.muted)).apply { setPadding(a.px(8), 0, a.px(8), 0) })
             row.addView(pill(r[1], true), lp(WRAP, a.px(36)))
             m.addView(row, LinearLayout.LayoutParams(MATCH, a.px(52)).apply { if (i == 0) topMargin = a.px(8) })
+        }
+        if (v.mealsOn) {
+            m.addView(a.text("วันที่ให้แสดงช่วงกินข้าว", 12f, a.getColor(R.color.muted)), LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(a.px(4), a.px(12), 0, a.px(6)) })
+            m.addView(dayChips(v.mealDays, false, { i, on -> "วัน" + Clock.weekdays[i] + if (on) " แสดงช่วงกินข้าว" else " ไม่แสดงช่วงกินข้าว" }) { x -> store(v.copy(mealDays = x)) },
+                LinearLayout.LayoutParams(MATCH, WRAP))
         }
         mealBox.addView(m)
     }
