@@ -55,14 +55,10 @@ class TaskFlowActivity : Activity() {
         bar.addView(FrameLayout(this).apply {
             isClickable = true
             isFocusable = true
-            contentDescription = "เมนูงาน"
-            addView(icon(R.drawable.ic_more_v, getColor(R.color.muted), 22), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
-            menuPress(drop) { v, _ ->
-                val task = all.firstOrNull { it.id == taskId } ?: return@menuPress
-                drop.show(v, task.title, listOf(DropMenu.Item("แก้ไข", R.drawable.ic_s_edit), DropMenu.Item("เพิ่มงานย่อย", R.drawable.ic_add_line)), -1) { i ->
-                    if (i == 0) openSheet(task, task.parent, true) else openSheet(null, taskId, false)
-                }
-            }
+            contentDescription = "แก้ไขงาน"
+            addView(icon(R.drawable.ic_s_edit, getColor(R.color.muted), 22), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            setOnClickListener { all.firstOrNull { it.id == taskId }?.let { openSheet(it, it.parent, true) } }
+            pressable()
         }, lp(dp(48), dp(48)))
         column.addView(bar, LinearLayout.LayoutParams(MATCH, dp(56)))
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; clipToPadding = false }
@@ -83,7 +79,7 @@ class TaskFlowActivity : Activity() {
             contentDescription = "เพิ่มงานย่อย"
             addView(icon(R.drawable.ic_add_line, getColor(R.color.on_accent), 22))
             addView(text("เพิ่มงานย่อย", 16f, getColor(R.color.on_accent), true).apply { setPadding(dp(10), 0, 0, 0) })
-            setOnClickListener { openSheet(null, taskId, false) }
+            setOnClickListener { addSubtask() }
             pressable()
         }
         root.addView(addButton, FrameLayout.LayoutParams(MATCH, dp(56), Gravity.BOTTOM).apply {
@@ -154,12 +150,33 @@ class TaskFlowActivity : Activity() {
         }
     }
 
-    private fun openSheet(task: Task?, parent: Long, full: Boolean) {
+    /** Adding the first subtask is direct. After that the person says where it goes: the next stage, or beside the last one. */
+    private fun addSubtask() {
+        val stages = FlowPlan.stages(all, taskId)
+        if (stages.isEmpty()) { openSheet(null, taskId, false); return }
+        val last = stages.last()
+        val tail = last.tasks.lastOrNull { it.repeat == 0 }
+        val items = ArrayList<DropMenu.Item>()
+        val actions = ArrayList<() -> Unit>()
+        if (tail != null) {
+            items.add(DropMenu.Item("ต่อเป็นขั้นที่ " + (last.number + 1), R.drawable.ic_flow))
+            actions.add { openSheet(null, taskId, false, tail.id) }
+        }
+        items.add(DropMenu.Item(if (last.number == 1) "ทำได้ทันที (ขั้นที่ 1)" else "ทำพร้อมกันในขั้นที่ " + last.number, R.drawable.ic_add_line))
+        actions.add { openSheet(null, taskId, false, last.tasks.first().prerequisite) }
+        drop.show(addButton, "เพิ่มงานย่อย", items, -1) { i -> actions[i]() }
+    }
+
+    /** [pre] is the sibling a new subtask waits for. It decides which stage the subtask lands in. */
+    private fun openSheet(task: Task?, parent: Long, full: Boolean, pre: Long = 0L) {
         if (sheet?.isOpen == true) return
         sheet = TaskSheet(this, drop, task, parent, TaskSaving.categories(all), full, { v ->
             TaskSaving.problem(all, task, v, Protect.load(this)) ?: run {
                 TaskSaving.askNotifications(this, v)
-                change({ TaskSaving.write(this, store, task, parent, v) })
+                change({
+                    val id = TaskSaving.write(this, store, task, parent, v)
+                    if (task == null && pre != 0L) try { store.setPrerequisite(id, pre) } catch (_: Exception) {}
+                })
                 if (task == null) Toaster.show(this, "เพิ่ม \"" + v.title + "\" แล้ว", 96)
                 null
             }

@@ -307,24 +307,20 @@ class MainActivity:Activity(){
         fun add(k:String,label:String,icon:Int,danger:Boolean=false){keys.add(k);items.add(DropMenu.Item(label,icon,danger))}
         if(task.isAppointment){
             // An appointment has no subtasks, Focus or prerequisites.
-            drop.show(anchor,rect?:DropMenu.rectOf(anchor),task.title,listOf(DropMenu.Item("แก้ไขนัด",R.drawable.ic_s_edit),DropMenu.Item("เปิดมุมมองวัน",R.drawable.ic_s_cal),DropMenu.Item("ลบนัด",R.drawable.ic_s_trash,true)),-1){i->when(i){
-                0->edit(task,task.parent)
-                1->startActivity(Intent(this,DayActivity::class.java).putExtra("day",Clock.dayOf(task.start).toEpochDay()))
-                2->confirmDelete(task)
+            drop.show(anchor,rect?:DropMenu.rectOf(anchor),task.title,listOf(DropMenu.Item("เปิดมุมมองวัน",R.drawable.ic_s_cal),DropMenu.Item("ลบนัด",R.drawable.ic_s_trash,true)),-1){i->when(i){
+                0->startActivity(Intent(this,DayActivity::class.java).putExtra("day",Clock.dayOf(task.start).toEpochDay()))
+                1->confirmDelete(task)
             }}
             return
         }
-        add("flow",if(hasKids)"ดูขั้นตอนงาน" else "เปิดหน้างาน",R.drawable.ic_flow)
-        add("edit","แก้ไข",R.drawable.ic_s_edit)
-        add("add","เพิ่มงานย่อย",R.drawable.ic_add_line)
+        // Tapping the card edits it, and the flow page adds subtasks into a stage, so neither is repeated here.
+        add("flow","งานย่อยและขั้นตอน",R.drawable.ic_flow)
         if(!task.isDeadline)add("move","ย้ายไปยังงานอื่น",R.drawable.ic_s_move)
         add("focus","เริ่ม Focus",R.drawable.ic_s_focus)
         add("pre","งานที่ต้องเสร็จก่อน",R.drawable.ic_s_link)
         add("delete","ลบงาน",R.drawable.ic_s_trash,true)
         drop.show(anchor,rect?:DropMenu.rectOf(anchor),task.title,items,-1){i->when(keys[i]){
             "flow"->openFlow(task)
-            "edit"->edit(task,task.parent)
-            "add"->edit(null,task.id)
             "move"->findViewById<View>(R.id.tasks).postDelayed({if(anchor.isAttachedToWindow)changeParent(task,anchor,rect)},200)
             "focus"->if(!task.done&&!Dependencies.blocked(tasks,task.id))focus.start(task,focusChoices()) else Toaster.show(this,"งานเสร็จแล้วหรือยังรองานก่อนหน้า")
             "pre"->choosePrerequisite(task)
@@ -432,7 +428,6 @@ class MainActivity:Activity(){
         add(0,"หมวดหมู่",R.drawable.ic_s_tag)
         add(1,if(prioritySort)"เลิกเรียงตามความสำคัญ" else "เรียงตามความสำคัญ",R.drawable.ic_s_sort)
         add(2,"ย้อนกลับล่าสุด",R.drawable.ic_s_undo)
-        add(6,"เริ่ม Focus",R.drawable.ic_s_focus)
         add(14,"เพิ่มเติม",R.drawable.ic_s_more)
         drop.show(anchor,"เครื่องมือ",items,-1){i->toolAction(keys[i],anchor)}
     }
