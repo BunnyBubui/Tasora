@@ -170,7 +170,7 @@ class DayActivity : Activity() {
             setOnClickListener {
                 Haptics.tap(it)
                 // The "+" button never offers a time inside sleep: it starts from the minute sleep ends instead.
-                addAt(DayPlan.freeFrom(Protect.load(this), day, DayPlan.fabMinute(day, LocalDate.now(), Clock.nowMinute())))
+                addAt(DayPlan.freeFrom(Protect.load(this@DayActivity), day, DayPlan.fabMinute(day, LocalDate.now(), Clock.nowMinute())))
             }
             pressable()
         }
