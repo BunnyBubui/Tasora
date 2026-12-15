@@ -216,7 +216,27 @@ class CoinHub(
         val body = walletBody ?: return
         body.removeAllViews()
         state.ticket?.let { body.addView(ticketCard(it, panel), LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.px(8) }) }
-        body.addView(panel.label("รางวัลของฉัน"))
+        body.addView(panel.label("เวลาของฉัน · ไม่ใช้เหรียญ"))
+        val mine = MyTime.load(a)
+        mine.forEachIndexed { i, name ->
+            body.addView(a.text(name, 15f, a.getColor(R.color.ink), true).apply {
+                background = rounded(a.getColor(R.color.card), a.pxf(24))
+                setPadding(a.px(16), a.px(14), a.px(16), a.px(14))
+                isClickable = true; isFocusable = true
+                contentDescription = "แก้ไข " + name
+                setOnClickListener { editMine(i, name, panel) }
+                pressable()
+            }, LinearLayout.LayoutParams(MATCH, WRAP).apply { if (i > 0) topMargin = a.px(8) })
+        }
+        if (mine.isEmpty()) body.addView(a.text("เวลาสำหรับสิ่งที่ชอบอยู่แล้ว เช่น เขียนนิยาย ฝึกแต่งหน้า ออกไปกินข้าว ไม่ต้องทำงานให้ครบก่อนและไม่ต้องใช้เหรียญ", 13f, a.getColor(R.color.muted)).apply {
+            setLineSpacing(0f, 1.2f); setPadding(a.px(4), 0, a.px(4), a.px(4))
+        }, LinearLayout.LayoutParams(MATCH, WRAP))
+        body.addView(a.text("เพิ่มเวลาของฉัน", 14f, a.getColor(R.color.accent), true).apply {
+            setPadding(a.px(6), a.px(10), a.px(6), a.px(10))
+            isClickable = true
+            setOnClickListener { editMine(null, "", panel) }
+        }, LinearLayout.LayoutParams(WRAP, WRAP))
+        body.addView(panel.label("ความสุขแบบเร็ว · ใช้เหรียญแลก"), LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.px(10) })
         if (state.rewards.isEmpty()) {
             body.addView(a.text("ยังไม่มีรางวัล ลองตั้งสักอย่างที่อยากได้จริง เช่น เล่นเกม 1 ชั่วโมง แล้วกำหนดราคาเอง", 14f, a.getColor(R.color.muted)).apply {
                 setLineSpacing(0f, 1.2f); setPadding(a.px(4), 0, a.px(4), a.px(4))
@@ -238,6 +258,17 @@ class CoinHub(
         body.addView(a.text("แลกแล้วหักจากยอดใช้ได้เท่านั้น โหลไม่ลดลง ตั๋วเป็นการนับเวลาให้ตัวเอง แอปไม่ได้ล็อกเกมหรือแอปอื่น", 12f, a.getColor(R.color.muted)).apply {
             setLineSpacing(0f, 1.2f)
         }, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(a.px(4), a.px(14), a.px(4), 0) })
+    }
+
+    /** Adds one hobby (index null) or changes one. Leaving the text empty removes it. */
+    private fun editMine(index: Int?, current: String, panel: GlassPanel) {
+        val input = field(current, "เช่น เขียนนิยาย", false).apply { layoutParams = LinearLayout.LayoutParams(MATCH, a.px(52)) }
+        GlassDialog.ask(a, if (index == null) "เพิ่มเวลาของฉัน" else "แก้เวลาของฉัน", R.drawable.ic_s_star,
+            if (index == null) "ใส่สิ่งที่อยากทำเพื่อตัวเอง" else "ลบข้อความทั้งหมดแล้วกดตกลงเพื่อลบ", "ตกลง", body = input) {
+            MyTime.save(a, MyTime.edit(MyTime.load(a), index, input.text.toString()))
+            fillWallet(panel)
+            true
+        }
     }
 
     private fun iconFor(key: String): Int = when (key) {

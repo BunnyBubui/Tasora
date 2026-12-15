@@ -42,6 +42,7 @@ class MainActivity:Activity(){
     private lateinit var coins:CoinHub
     private lateinit var updates:UpdateHub
     private lateinit var backup:BackupHub
+    private var vitalsStrip:VitalsStrip?=null
     private var jarCard:JarCard?=null
     override fun onCreate(state:Bundle?){
         super.onCreate(state);setContentView(R.layout.activity_main)
@@ -149,6 +150,9 @@ class MainActivity:Activity(){
         val card=JarCard(this,{coins.openJar(tasks)},{form->coins.setSettings(coins.settings.copy(coinForm=form));jarCard?.set(coins.state,form)})
         jarCard=card
         header.findViewById<FrameLayout>(R.id.coin_slot).addView(card,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
+        val vs=VitalsStrip(this){VitalsSheet(this){vitalsStrip?.refresh()}.open()}
+        vitalsStrip=vs
+        header.findViewById<FrameLayout>(R.id.vitals_slot).addView(vs,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
         coins.refresh()
         change{}
     }
@@ -519,6 +523,6 @@ class MainActivity:Activity(){
         if(g!=null&&(replace||Goal.load(this)==null)){Goal.save(this,g);runOnUiThread{if(!isDestroyed)loadGoal()}}
     }
     override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus&&::focus.isInitialized)focus.refresh()}
-    override fun onResume(){super.onResume();if(::backup.isInitialized)backup.autoRun();if(::focus.isInitialized)focus.resume();if(::goalView.isInitialized)loadGoal();if(::coins.isInitialized){coins.onResume();coins.refresh()};if(loaded)change{}}
+    override fun onResume(){super.onResume();vitalsStrip?.refresh();if(::backup.isInitialized)backup.autoRun();if(::focus.isInitialized)focus.resume();if(::goalView.isInitialized)loadGoal();if(::coins.isInitialized){coins.onResume();coins.refresh()};if(loaded)change{}}
     override fun onPause(){drop.dismiss(false);if(::focus.isInitialized)focus.pause();if(::coins.isInitialized)coins.onPause();super.onPause()}
 }
