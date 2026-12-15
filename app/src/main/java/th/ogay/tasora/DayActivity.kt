@@ -22,7 +22,6 @@ import android.widget.TextView
 import java.time.LocalDate
 import java.util.concurrent.Executors
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * v0.9 one-day view: week strip, a row of untimed tasks (today only), and an hour axis from 00:00 to 24:00.
@@ -170,8 +169,8 @@ class DayActivity : Activity() {
             addView(icon(R.drawable.ic_add, getColor(R.color.on_accent), 24), FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
             setOnClickListener {
                 Haptics.tap(it)
-                val now = Clock.nowMinute()
-                addAt(if (day == LocalDate.now()) minOf(1380, (now / 30 + 1) * 30) else 540)
+                // The "+" button never offers a time inside sleep: it starts from the minute sleep ends instead.
+                addAt(DayPlan.freeFrom(Protect.load(this), day, DayPlan.fabMinute(day, LocalDate.now(), Clock.nowMinute())))
             }
             pressable()
         }
@@ -244,9 +243,9 @@ class DayActivity : Activity() {
         todayBtn.visibility = if (day == today) View.INVISIBLE else View.VISIBLE
     }
 
-    private fun blocksOn(d: LocalDate) = all.filter { it.hasRange() && !it.allDay && Clock.dayOf(it.start) == d }
-    private fun apptsOn(d: LocalDate) = all.filter { it.isAppointment && it.hasRange() && Clock.dayOf(it.start) == d }
-    private fun deadlinesOn(d: LocalDate) = all.filter { it.isDeadline && it.reminder > 0 && Clock.dayOf(it.reminder) == d }
+    private fun blocksOn(d: LocalDate) = DayPlan.blocksOn(all, d)
+    private fun apptsOn(d: LocalDate) = DayPlan.apptsOn(all, d)
+    private fun deadlinesOn(d: LocalDate) = DayPlan.deadlinesOn(all, d)
 
     /** One week of the strip: day letters, numbers and dots, over the purple band and the amber line. */
     private fun weekPage(monday: LocalDate): View {
@@ -335,8 +334,7 @@ class DayActivity : Activity() {
         paintAhead()
         // Untimed tasks, today only: top level, not done, no range and no reminder.
         looseBox.removeAllViews()
-        val loose = if (day == today) all.filter { it.parent == 0L && !it.done && !it.hasRange() && it.reminder == 0L }
-            .sortedWith(compareBy<Task>({ it.priority }, { it.position })) else emptyList()
+        val loose = DayPlan.loose(all, day, today)
         loose.forEach { t ->
             looseBox.addView(LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -389,7 +387,7 @@ class DayActivity : Activity() {
             }, LinearLayout.LayoutParams(WRAP, dp(36)).apply { marginEnd = dp(8); bottomMargin = dp(6) })
         }
         allDayRow.visibility = if (whole.isEmpty() && wholeDl.isEmpty()) View.GONE else View.VISIBLE
-        val rems = all.filter { !it.isDeadline && !it.hasRange() && it.reminder > 0 && Clock.dayOf(it.reminder) == day }
+        val rems = DayPlan.reminders(all, day)
         line.guard = Protect.load(this)
         line.deadlines = deadlinesOn(day).filter { !it.allDay }
         line.set(day, blocksOn(day), rems, Dependencies.blockedIds(all))
@@ -947,14 +945,11 @@ class DayTimeline(c: Context) : View(c) {
     private fun applyDrag(raw: Float) {
         val d = drag ?: return
         val px = (raw - downRaw) + ((scroller?.scrollY ?: 0) - downScroll)
-        val delta = ((px / (hour / 60f)) / step).roundToInt() * step
+        val delta = DayPlan.snap(px, hour, step)
         val b = d.block
         val oldS = b.s; val oldE = b.e
-        when (d.mode) {
-            1 -> b.s = (d.s0 + delta).coerceIn(0, d.e0 - step)
-            2 -> b.e = (d.e0 + delta).coerceIn(d.s0 + step, 1440)
-            else -> { val len = d.e0 - d.s0; b.s = (d.s0 + delta).coerceIn(0, 1440 - len); b.e = b.s + len }
-        }
+        val next = DayPlan.drag(d.mode, d.s0, d.e0, delta, step)
+        b.s = next[0]; b.e = next[1]
         if (b.s != oldS || b.e != oldE) { Haptics.tick(this); place(b); invalidate() }
     }
 
@@ -973,7 +968,6 @@ class DayTimeline(c: Context) : View(c) {
         if (selected != 0L) { Haptics.tap(this); select(0L); return }
         if (x < x0) return
         Haptics.tap(this)
-        val m = (((y - topPad) / hour) * 60).toInt()
-        onAdd((m / 30) * 30)
+        onAdd(DayPlan.slotMinute(y, topPad, hour))
     }
 }

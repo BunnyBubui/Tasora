@@ -36,9 +36,12 @@ object Clock {
     /** "พ. 9 ธ.ค." */
     fun dayLabel(d: LocalDate): String = dotDays[d.dayOfWeek.value - 1] + " " + Goal.day(d)
 
-    /** The task in [others] on the same day that overlaps [s]..[e] the longest, with the minutes. */
+    /**
+     * The task in [others] on the same day that overlaps [s]..[e] the longest, with the minutes.
+     * An all-day appointment is not counted: it covers 00:00 to 24:00, so it would hide every real clash.
+     */
     fun overlap(others: List<Task>, self: Long, day: LocalDate, s: Int, e: Int): Pair<Task, Int>? =
-        others.filter { it.id != self && it.hasRange() && dayOf(it.start) == day }
+        others.filter { it.id != self && it.hasRange() && !it.allDay && dayOf(it.start) == day }
             .map { it to (minOf(e, endMinute(it.start, it.end)) - maxOf(s, minuteOf(it.start))) }
             .filter { it.second > 0 }.maxByOrNull { it.second }
 }
