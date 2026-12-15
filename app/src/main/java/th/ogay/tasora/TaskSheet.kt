@@ -665,7 +665,9 @@ class TaskSheet(
             menuFrom(row, "การเตือนล่วงหน้า", advances.mapIndexed { i, name -> DropMenu.Item(name, advanceIcons[i]) }, advanceIndex) { i -> advanceIndex = i; advValue.text = advances[i]; paintApptWhen() }
         }
         group.addView(advRow, LinearLayout.LayoutParams(MATCH, dp(56)))
-        notDeadline.add(repRule); notDeadline.add(repRow); notDeadline.add(advRule); notDeadline.add(advRow)
+        notDeadline.add(repRule); notDeadline.add(repRow)
+        // A task already has its own reminder buttons above, so "เตือนล่วงหน้า" is kept for appointments only.
+        apptOnly.add(advRule); apptOnly.add(advRow)
         val lockRule = rule()
         group.addView(lockRule, LinearLayout.LayoutParams(MATCH, dp(1)))
         lockSwitch = ToggleSwitch(c, lock)
