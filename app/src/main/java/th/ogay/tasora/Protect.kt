@@ -115,7 +115,7 @@ data class Protect(
         }
 
         /** The words shown when a range is refused, with the minutes. */
-        fun refusal(minutes: Int): String = "เวลานี้ทับช่วงนอน " + minutes + " นาที ตั้งทับไม่ได้ ลองขยับออกมาสักนิดดีไหม พรุ่งนี้จะได้ไปต่อสบายขึ้น"
+        fun refusal(minutes: Int): String = "เวลานี้ทับช่วงนอน " + minutes + " นาที ช่วงนอนกันไว้ จึงตั้งเวลาทับไม่ได้"
     }
 }
 

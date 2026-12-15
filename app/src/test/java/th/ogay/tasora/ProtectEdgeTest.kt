@@ -138,9 +138,9 @@ class ProtectEdgeTest {
         assertEquals(9999 and 0x7F, Protect.fromJson(JSONObject("""{"mealDays":9999}"""))!!.mealDays)
     }
 
-    @Test fun theSleepRefusalIsGentleAndSaysTheMinutes() {
+    @Test fun theSleepRefusalSaysTheMinutes() {
         val msg = Protect.refusal(45)
         assertTrue(msg.contains("45 นาที"))
-        assertTrue(msg.contains("ตั้งทับไม่ได้"))
+        assertTrue(msg.contains("ตั้งเวลาทับไม่ได้"))
     }
 }

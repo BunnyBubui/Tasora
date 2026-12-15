@@ -91,10 +91,11 @@ private fun Activity.actionRow(label: String, color: Int, click: () -> Unit): Vi
     setOnClickListener { Haptics.tap(it); click() }
 }
 
-/** A wide, easy-to-hit button for adding something. */
-private fun Activity.addButton(label: String, click: () -> Unit): View = text("+  " + label, 15f, getColor(R.color.accent), true).apply {
+/** A small pill on the left for adding something. It stays out of the way of the rows above it. */
+private fun Activity.addButton(label: String, click: () -> Unit): View = text("+ " + label, 13f, getColor(R.color.accent), true).apply {
     gravity = Gravity.CENTER
-    background = rounded(getColor(R.color.tinted), pxf(24))
+    setPadding(px(14), 0, px(14), 0)
+    background = rounded(getColor(R.color.tinted), pxf(18))
     isClickable = true; isFocusable = true
     setOnClickListener { Haptics.tap(it); click() }
     pressable(0.985f)
@@ -125,7 +126,7 @@ class PeoplePanel(private val a: Activity) {
             box.addView(row(m), LinearLayout.LayoutParams(MATCH, WRAP).apply { if (i > 0) topMargin = a.px(8) })
         }
         box.addView(a.addButton("เพิ่มเวลากับคน") { if (items.size >= People.MAX) Toaster.show(a, "เต็มแล้ว ลบรายการเก่าก่อน") else edit(null) },
-            LinearLayout.LayoutParams(MATCH, a.px(52)).apply { topMargin = a.px(12) })
+            LinearLayout.LayoutParams(WRAP, a.px(36)).apply { topMargin = a.px(12) })
         if (items.any { it.done }) box.addView(a.actionRow("ล้างรายการที่ได้ใช้เวลาแล้ว", a.getColor(R.color.muted)) { confirmClear() },
             LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = a.px(4) })
     }
@@ -218,7 +219,7 @@ class SelfPanel(private val a: Activity) {
         if (mine.isEmpty()) box.addView(a.hint("ใส่สิ่งที่ชอบอยู่แล้ว เช่น เขียนนิยาย ฝึกแต่งหน้า ออกไปกินข้าว"))
         box.addView(a.addButton("เพิ่มเวลาของฉัน") {
             if (MyTime.load(a).size >= MyTime.MAX) Toaster.show(a, "เต็มแล้ว ลบอันเก่าก่อน") else editMine(null, "")
-        }, LinearLayout.LayoutParams(MATCH, a.px(52)).apply { topMargin = a.px(12) })
+        }, LinearLayout.LayoutParams(WRAP, a.px(36)).apply { topMargin = a.px(12) })
     }
 
     private fun confirmRemove(index: Int, name: String) {
