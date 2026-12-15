@@ -56,4 +56,11 @@ class PeopleTest {
         assertEquals(listOf(b), People.remove(listOf(a, b), 1))
         assertEquals(listOf(a, b), People.remove(listOf(a, b), 99))
     }
+
+    @Test fun clearDoneRemovesOnlyFinishedItems() {
+        val list = listOf(Meet(1, "a", People.NO_DAY, true), Meet(2, "b", People.NO_DAY, false), Meet(3, "c", 5L, true))
+        assertEquals(listOf(2L), People.clearDone(list).map { it.id })
+        assertEquals(listOf(list[1]), People.clearDone(listOf(list[1])))
+        assertEquals(emptyList<Meet>(), People.clearDone(emptyList()))
+    }
 }

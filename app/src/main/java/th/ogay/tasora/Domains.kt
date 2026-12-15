@@ -61,6 +61,9 @@ object People {
     fun toggle(list: List<Meet>, id: Long): List<Meet> = list.map { if (it.id == id) it.copy(done = !it.done) else it }
 
     fun remove(list: List<Meet>, id: Long): List<Meet> = list.filter { it.id != id }
+
+    /** Takes out every item already marked as done. */
+    fun clearDone(list: List<Meet>): List<Meet> = list.filter { !it.done }
 }
 
 private fun Activity.inputField(value: String, hint: String): EditText = EditText(this).apply {
@@ -88,6 +91,15 @@ private fun Activity.actionRow(label: String, color: Int, click: () -> Unit): Vi
     setOnClickListener { Haptics.tap(it); click() }
 }
 
+/** A wide, easy-to-hit button for adding something. */
+private fun Activity.addButton(label: String, click: () -> Unit): View = text("+  " + label, 15f, getColor(R.color.accent), true).apply {
+    gravity = Gravity.CENTER
+    background = rounded(getColor(R.color.tinted), pxf(24))
+    isClickable = true; isFocusable = true
+    setOnClickListener { Haptics.tap(it); click() }
+    pressable(0.985f)
+}
+
 private fun Activity.hint(text: String): View = text(text, 13f, getColor(R.color.muted)).apply {
     setLineSpacing(0f, 1.2f); setPadding(px(4), px(2), px(4), px(8))
 }
@@ -112,7 +124,19 @@ class PeoplePanel(private val a: Activity) {
         People.sorted(items).forEachIndexed { i, m ->
             box.addView(row(m), LinearLayout.LayoutParams(MATCH, WRAP).apply { if (i > 0) topMargin = a.px(8) })
         }
-        box.addView(a.actionRow("เพิ่มเวลากับคน", a.getColor(R.color.accent)) { edit(null) }, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = a.px(6) })
+        box.addView(a.addButton("เพิ่มเวลากับคน") { if (items.size >= People.MAX) Toaster.show(a, "เต็มแล้ว ลบรายการเก่าก่อน") else edit(null) },
+            LinearLayout.LayoutParams(MATCH, a.px(52)).apply { topMargin = a.px(12) })
+        if (items.any { it.done }) box.addView(a.actionRow("ล้างรายการที่ได้ใช้เวลาแล้ว", a.getColor(R.color.muted)) { confirmClear() },
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = a.px(4) })
+    }
+
+    private fun confirmRemove(m: Meet) {
+        GlassDialog.ask(a, "ลบรายการนี้", R.drawable.ic_s_alert, "ลบ \"" + m.text + "\" ออกจากรายการ", "ลบ", danger = true) { set(People.remove(items, m.id)); true }
+    }
+
+    private fun confirmClear() {
+        val n = items.count { it.done }
+        GlassDialog.ask(a, "ล้างรายการที่ทำแล้ว", R.drawable.ic_s_alert, "ลบรายการที่ติ๊กแล้ว $n รายการ", "ล้าง", danger = true) { set(People.clearDone(items)); true }
     }
 
     private fun row(m: Meet): View = LinearLayout(a).apply {
@@ -135,10 +159,7 @@ class PeoplePanel(private val a: Activity) {
         if (m.day != People.NO_DAY) col.addView(a.text(Clock.dayLabel(LocalDate.ofEpochDay(m.day)), 12f, a.getColor(R.color.muted)))
         addView(col, lp(0, WRAP, 1f))
         setOnClickListener { Haptics.tap(it); edit(m) }
-        setOnLongClickListener {
-            GlassDialog.ask(a, "ลบรายการนี้", R.drawable.ic_s_alert, "ลบ \"" + m.text + "\" ออกจากรายการ", "ลบ", danger = true) { set(People.remove(items, m.id)); true }
-            true
-        }
+        setOnLongClickListener { confirmRemove(m); true }
         pressable(0.985f)
     }
 
@@ -158,7 +179,9 @@ class PeoplePanel(private val a: Activity) {
             addView(input, LinearLayout.LayoutParams(MATCH, a.px(52)))
             addView(dayText); addView(clear)
         }
-        GlassDialog.ask(a, if (m == null) "เพิ่มเวลากับคน" else "แก้รายการ", R.drawable.ic_s_cal, null, "ตกลง", body = body) {
+        var dialog: GlassDialog? = null
+        if (m != null) body.addView(a.actionRow("ลบรายการนี้", a.getColor(R.color.urgent)) { dialog?.close(); confirmRemove(m) })
+        dialog = GlassDialog.ask(a, if (m == null) "เพิ่มเวลากับคน" else "แก้รายการ", R.drawable.ic_s_cal, null, "ตกลง", body = body) {
             val text = input.text.toString()
             if (text.isBlank()) { Toaster.show(a, "ใส่ชื่อก่อน"); return@ask false }
             set(if (m == null) People.add(items, text, day, System.currentTimeMillis()) else People.change(items, m.id, text, day))
@@ -167,7 +190,7 @@ class PeoplePanel(private val a: Activity) {
     }
 }
 
-/** The "self" tab: the day's three rings and the hobby time the person keeps for themselves. */
+/** The "self" tab: the things the person likes to do for themselves. */
 class SelfPanel(private val a: Activity) {
     private lateinit var box: LinearLayout
 
@@ -180,10 +203,6 @@ class SelfPanel(private val a: Activity) {
     private fun paint() {
         box.removeAllViews()
         box.addView(a.hint("เวลาของตัวเอง ไม่ต้องทำงานให้ครบก่อน ไม่มีเหรียญ ไม่มีเดตไลน์"))
-        lateinit var strip: VitalsStrip
-        strip = VitalsStrip(a) { VitalsSheet(a) { strip.refresh() }.open() }
-        box.addView(strip, LinearLayout.LayoutParams(MATCH, WRAP))
-        box.addView(a.text("เวลาของฉัน", 13f, a.getColor(R.color.muted)).apply { setPadding(a.px(4), a.px(18), 0, a.px(8)) })
         val mine = MyTime.load(a)
         mine.forEachIndexed { i, name ->
             box.addView(a.text(name, 15f, a.getColor(R.color.ink), true).apply {
@@ -192,18 +211,35 @@ class SelfPanel(private val a: Activity) {
                 isClickable = true; isFocusable = true
                 contentDescription = "แก้ไข " + name
                 setOnClickListener { Haptics.tap(it); editMine(i, name) }
+                setOnLongClickListener { confirmRemove(i, name); true }
                 pressable(0.985f)
             }, LinearLayout.LayoutParams(MATCH, WRAP).apply { if (i > 0) topMargin = a.px(8) })
         }
         if (mine.isEmpty()) box.addView(a.hint("ใส่สิ่งที่ชอบอยู่แล้ว เช่น เขียนนิยาย ฝึกแต่งหน้า ออกไปกินข้าว"))
-        box.addView(a.actionRow("เพิ่มเวลาของฉัน", a.getColor(R.color.accent)) { editMine(null, "") }, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = a.px(6) })
+        box.addView(a.addButton("เพิ่มเวลาของฉัน") {
+            if (MyTime.load(a).size >= MyTime.MAX) Toaster.show(a, "เต็มแล้ว ลบอันเก่าก่อน") else editMine(null, "")
+        }, LinearLayout.LayoutParams(MATCH, a.px(52)).apply { topMargin = a.px(12) })
+    }
+
+    private fun confirmRemove(index: Int, name: String) {
+        GlassDialog.ask(a, "ลบรายการนี้", R.drawable.ic_s_alert, "ลบ \"" + name + "\" ออกจากรายการ", "ลบ", danger = true) {
+            MyTime.save(a, MyTime.remove(MyTime.load(a), index))
+            paint()
+            true
+        }
     }
 
     private fun editMine(index: Int?, current: String) {
         val input = a.inputField(current, "เช่น เขียนนิยาย").apply { layoutParams = LinearLayout.LayoutParams(MATCH, a.px(52)) }
-        GlassDialog.ask(a, if (index == null) "เพิ่มเวลาของฉัน" else "แก้เวลาของฉัน", R.drawable.ic_s_star,
-            if (index == null) "ใส่สิ่งที่อยากทำเพื่อตัวเอง" else "ลบข้อความทั้งหมดแล้วกดตกลงเพื่อลบ", "ตกลง", body = input) {
-            MyTime.save(a, MyTime.edit(MyTime.load(a), index, input.text.toString()))
+        val body = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(input)
+        var dialog: GlassDialog? = null
+        if (index != null) body.addView(a.actionRow("ลบรายการนี้", a.getColor(R.color.urgent)) { dialog?.close(); confirmRemove(index, current) })
+        dialog = GlassDialog.ask(a, if (index == null) "เพิ่มเวลาของฉัน" else "แก้เวลาของฉัน", R.drawable.ic_s_star,
+            if (index == null) "ใส่สิ่งที่อยากทำเพื่อตัวเอง" else null, "ตกลง", body = body) {
+            val text = input.text.toString()
+            if (text.isBlank()) { Toaster.show(a, "ใส่ข้อความก่อน"); return@ask false }
+            MyTime.save(a, MyTime.edit(MyTime.load(a), index, text))
             paint()
             true
         }
