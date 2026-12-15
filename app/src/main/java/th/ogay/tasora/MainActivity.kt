@@ -42,7 +42,6 @@ class MainActivity:Activity(){
     private lateinit var coins:CoinHub
     private lateinit var updates:UpdateHub
     private lateinit var backup:BackupHub
-    private var vitalsStrip:VitalsStrip?=null
     private var jarCard:JarCard?=null
     override fun onCreate(state:Bundle?){
         super.onCreate(state);setContentView(R.layout.activity_main)
@@ -150,9 +149,15 @@ class MainActivity:Activity(){
         val card=JarCard(this,{coins.openJar(tasks)},{form->coins.setSettings(coins.settings.copy(coinForm=form));jarCard?.set(coins.state,form)})
         jarCard=card
         header.findViewById<FrameLayout>(R.id.coin_slot).addView(card,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
-        val vs=VitalsStrip(this){VitalsSheet(this){vitalsStrip?.refresh()}.open()}
-        vitalsStrip=vs
-        header.findViewById<FrameLayout>(R.id.vitals_slot).addView(vs,FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT))
+        val rootBox=findViewById<LinearLayout>(R.id.root);val listHost=findViewById<View>(R.id.list_host);val addBtn=findViewById<View>(R.id.add)
+        val peoplePanel=PeoplePanel(this);val selfPanel=SelfPanel(this)
+        val domainHost=FrameLayout(this).apply{visibility=View.GONE}
+        rootBox.addView(domainHost,rootBox.indexOfChild(addBtn),LinearLayout.LayoutParams(MATCH,0,1f))
+        val tabs=Segmented(this,listOf("งาน","คน","ตัวเอง"),0,40,20,14f,pillColor={i->getColor(when(i){0->R.color.domain_work;1->R.color.accent;else->R.color.dl})}){i->
+            if(i==0){domainHost.removeAllViews();domainHost.visibility=View.GONE;listHost.visibility=View.VISIBLE;addBtn.visibility=View.VISIBLE}
+            else{domainHost.removeAllViews();domainHost.addView(if(i==1)peoplePanel.view() else selfPanel.view());listHost.visibility=View.GONE;addBtn.visibility=View.GONE;domainHost.visibility=View.VISIBLE}
+        }
+        rootBox.addView(tabs,1,LinearLayout.LayoutParams(MATCH,WRAP).apply{topMargin=px(10)})
         coins.refresh()
         change{}
     }
@@ -523,6 +528,6 @@ class MainActivity:Activity(){
         if(g!=null&&(replace||Goal.load(this)==null)){Goal.save(this,g);runOnUiThread{if(!isDestroyed)loadGoal()}}
     }
     override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus&&::focus.isInitialized)focus.refresh()}
-    override fun onResume(){super.onResume();vitalsStrip?.refresh();if(::backup.isInitialized)backup.autoRun();if(::focus.isInitialized)focus.resume();if(::goalView.isInitialized)loadGoal();if(::coins.isInitialized){coins.onResume();coins.refresh()};if(loaded)change{}}
+    override fun onResume(){super.onResume();if(::backup.isInitialized)backup.autoRun();if(::focus.isInitialized)focus.resume();if(::goalView.isInitialized)loadGoal();if(::coins.isInitialized){coins.onResume();coins.refresh()};if(loaded)change{}}
     override fun onPause(){drop.dismiss(false);if(::focus.isInitialized)focus.pause();if(::coins.isInitialized)coins.onPause();super.onPause()}
 }
