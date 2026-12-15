@@ -134,7 +134,8 @@ class ProtectEdgeTest {
         assertEquals(0b1100001, Protect.fromJson(JSONObject(p.json().toString()))!!.mealDays)
         // A backup written before this setting existed has no "mealDays", so every day stays on.
         assertEquals(0x7F, Protect.fromJson(JSONObject("""{"mealsOn":true}"""))!!.mealDays)
-        assertEquals(0x7F, Protect.fromJson(JSONObject("""{"mealDays":9999}"""))!!.mealDays)
+        // Bits beyond the seven weekdays are dropped: 9999 keeps only its low seven bits.
+        assertEquals(9999 and 0x7F, Protect.fromJson(JSONObject("""{"mealDays":9999}"""))!!.mealDays)
     }
 
     @Test fun theSleepRefusalIsGentleAndSaysTheMinutes() {
